@@ -10,10 +10,11 @@ Every feature can be toggled independently in `LeaveretsQoL.json`. Anything disa
 - **[Unlimited Map Zoom](docs/unlimited-map-zoom.md)**: Zoom all the way out to view the entire map at once (without the terrain clipping into ocean or breaking mouse drag) and zoom much closer in both outdoors and inside interiors, while keeping the game's normal 3D tilt and `V` toggle animation intact.
 - **[Default 2D Pause Map](docs/default-2d-map.md)**: Open the Pause Map in flat 2D top-down view every time instead of tilted 3D. Pressing `V` still switches smoothly to 3D whenever you want.
 - **[Above Normal Process Priority](docs/process-priority.md)**: Automatically bumps the running game/host process to `Above Normal` CPU priority (works with `vodka.exe`, `larp.exe`, or any other launcher) without ever downgrading `High` or `Realtime`.
+- **[Alt-Tab Background Eco Mode](docs/background-eco.md)**: Immediately cuts GPU/CPU load and mutes (or dims) game audio when you Alt-Tab out, with non-stacking FPS pacing (`5 FPS` default), Windows EcoQoS, and optional world auto-pause. Restores instantly when you return.
 
 ## Quick Install
 
-1. Download `LeaveretsQoL-v2.2.4.zip` from [Releases](../../releases).
+1. Download the latest release zip from [Releases](../../releases).
 2. Extract `LeaveretsQoL.asi` and the `LeaveretsQoL\` folder into your VISE `plugins\` (or `mods\`) folder.
 3. Launch the game. You will see a confirmation notification once the world loads.
 

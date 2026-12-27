@@ -1,4 +1,5 @@
 #pragma once
+#include "background_eco.h"
 #include "colors.h"
 #include "json.h"
 #include "keys.h"
@@ -18,6 +19,7 @@ struct FeatureToggles {
     bool unlimitedMapZoom = true;
     bool default2DMap = true;
     bool aboveNormalPriority = true;
+    bool backgroundEco = true;
 };
 
 // Main mod configuration: <plugins>/LeaveretsQoL/LeaveretsQoL.json
@@ -100,6 +102,8 @@ struct ModPaths {
     std::string colorsCatalogPath;    // <baseDir>LeaveretsQoL/custom_markers/colors.txt
     std::string mapZoomDir;           // <baseDir>LeaveretsQoL/unlimited_map_zoom/
     std::string mapZoomConfigPath;    // <baseDir>LeaveretsQoL/unlimited_map_zoom/config.json
+    std::string bgEcoDir;             // <baseDir>LeaveretsQoL/background_eco/
+    std::string bgEcoConfigPath;      // <baseDir>LeaveretsQoL/background_eco/config.json
 
     static ModPaths fromBaseDir(const std::string& baseDir, char sep = '\\');
     std::string resolveMarkersDataPath(const std::string& dataFile, char sep = '\\') const;

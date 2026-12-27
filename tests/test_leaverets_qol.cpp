@@ -1,3 +1,4 @@
+#include "background_eco.h"
 #include "blip_preview.h"
 #include "colors.h"
 #include "config.h"
@@ -623,6 +624,82 @@ void testBlipPreviewAndTtpfHash() {
     std::printf("[PASS] testBlipPreviewAndTtpfHash\n");
 }
 
+void testBackgroundEcoConfigAndPacing() {
+    // MainConfig & ModPaths include background_eco by default.
+    const ModPaths paths = ModPaths::fromBaseDir("C:\\Game\\plugins\\", '\\');
+    assert(paths.bgEcoConfigPath == "C:\\Game\\plugins\\LeaveretsQoL\\background_eco\\config.json");
+
+    MainConfig mc;
+    assert(mc.features.backgroundEco == true);
+    mc.features.backgroundEco = false;
+    MainConfig mc2;
+    assert(mc2.deserialize(mc.serialize()));
+    assert(mc2.features.backgroundEco == false);
+
+    // BackgroundEcoConfig defaults & JSON round-trip + clamping.
+    BackgroundEcoConfig def{};
+    assert(def.trigger == EcoTriggerMode::Unfocused);
+    assert(def.delayMs == 0);
+    assert(def.targetFps == 5);
+    assert(def.audioMode == EcoAudioMode::Mute);
+    assert(def.dimVolumePercent == 15);
+    assert(def.lowerCpuPriority == true);
+    assert(def.ecoQos == true);
+    assert(def.autoPause == false);
+
+    BackgroundEcoConfig parsed{};
+    assert(parsed.deserialize(R"({
+      "trigger": "minimized",
+      "delay_ms": 999999,
+      "target_fps": 2,
+      "audio_mode": "dim",
+      "dim_volume_percent": 150,
+      "lower_cpu_priority": false,
+      "eco_qos": false,
+      "auto_pause": true
+    })"));
+    assert(parsed.trigger == EcoTriggerMode::Minimized);
+    assert(parsed.delayMs == 30000);
+    assert(parsed.targetFps == 5);
+    assert(parsed.audioMode == EcoAudioMode::Dim);
+    assert(parsed.dimVolumePercent == 100);
+    assert(!parsed.lowerCpuPriority && !parsed.ecoQos && parsed.autoPause);
+
+    BackgroundEcoConfig disabledFps{};
+    assert(disabledFps.deserialize(R"({"target_fps": 0, "audio_mode": "none"})"));
+    assert(disabledFps.targetFps == 0);
+    assert(disabledFps.audioMode == EcoAudioMode::None);
+
+    // Deficit-only sleep math never double-throttles and never exceeds 200 ms.
+    assert(computeBackgroundSleepMs(16.0, 0) == 0);
+    assert(computeBackgroundSleepMs(16.0, 5) == 184);
+    assert(computeBackgroundSleepMs(100.0, 5) == 100);
+    assert(computeBackgroundSleepMs(200.0, 5) == 0);
+    assert(computeBackgroundSleepMs(260.0, 5) == 0);
+    assert(computeBackgroundSleepMs(0.0, 5) == 200);
+    assert(computeBackgroundSleepMs(10.0, 15) == 57);
+
+    // Focus state machine: zero delay instant trigger, no trigger without game window, minimized mode.
+    BackgroundEcoFocusState st;
+    assert(!st.update(false, false, false, 1000, def));
+    assert(st.update(true, false, false, 1000, def));   // unfocused -> instant active (delay 0)
+    assert(!st.update(true, true, false, 1050, def));   // focused -> instant restore
+
+    BackgroundEcoConfig delayed = def;
+    delayed.delayMs = 1500;
+    assert(!st.update(true, false, false, 2000, delayed));
+    assert(!st.update(true, false, false, 3499, delayed));
+    assert(st.update(true, false, false, 3500, delayed));
+    assert(!st.update(true, true, false, 3550, delayed));
+
+    BackgroundEcoConfig minOnly = def;
+    minOnly.trigger = EcoTriggerMode::Minimized;
+    assert(!st.update(true, false, false, 4000, minOnly));
+    assert(st.update(true, false, true, 4000, minOnly));
+    assert(!st.update(true, true, false, 4050, minOnly));
+    std::printf("[PASS] testBackgroundEcoConfigAndPacing\n");
+}
+
 }  // namespace
 
 int main() {
@@ -633,6 +710,7 @@ int main() {
     testTextEditBuffer();
     testMarkerEditorState();
     testBlipPreviewAndTtpfHash();
+    testBackgroundEcoConfigAndPacing();
     std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
     return 0;
 }

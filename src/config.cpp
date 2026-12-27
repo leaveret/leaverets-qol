@@ -58,6 +58,7 @@ JsonValue MainConfig::toJson() const {
     feat.set("unlimited_map_zoom", JsonValue::makeBool(features.unlimitedMapZoom));
     feat.set("default_2d_map", JsonValue::makeBool(features.default2DMap));
     feat.set("above_normal_priority", JsonValue::makeBool(features.aboveNormalPriority));
+    feat.set("background_eco", JsonValue::makeBool(features.backgroundEco));
     root.set("features", std::move(feat));
     return root;
 }
@@ -77,6 +78,7 @@ bool MainConfig::fromJson(const JsonValue& root, std::string* warn) {
         features.unlimitedMapZoom = feat->getBool("unlimited_map_zoom", features.unlimitedMapZoom);
         features.default2DMap = feat->getBool("default_2d_map", features.default2DMap);
         features.aboveNormalPriority = feat->getBool("above_normal_priority", features.aboveNormalPriority);
+        features.backgroundEco = feat->getBool("background_eco", features.backgroundEco);
     }
     return true;
 }
@@ -289,6 +291,8 @@ ModPaths ModPaths::fromBaseDir(const std::string& baseDir, char sep) {
     p.colorsCatalogPath = p.markersDir + "colors.txt";
     p.mapZoomDir = p.rootDir + "unlimited_map_zoom" + sep;
     p.mapZoomConfigPath = p.mapZoomDir + "config.json";
+    p.bgEcoDir = p.rootDir + "background_eco" + sep;
+    p.bgEcoConfigPath = p.bgEcoDir + "config.json";
     return p;
 }
 

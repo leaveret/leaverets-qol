@@ -7,12 +7,14 @@
 //   LeaveretsQoL\custom_markers\icons.txt            (supported icon ID reference table)
 //   LeaveretsQoL\custom_markers\colors.txt           (supported color ID & #RRGGBB hex reference table)
 //   LeaveretsQoL\unlimited_map_zoom\config.json      (Unlimited Map Zoom In/Out settings)
+//   LeaveretsQoL\background_eco\config.json          (Alt-Tab Background Eco Mode settings)
 #define NOMINMAX
 #include <windows.h>
 
 #include "main.h"
 #include "natives.h"
 
+#include "background_eco.h"
 #include "colors.h"
 #include "config.h"
 #include "icons.h"
@@ -166,10 +168,12 @@ std::mutex g_cfgMutex;
 lqol::MainConfig g_mainCfg;
 lqol::MapMarkersConfig g_markersCfg;
 lqol::MapZoomConfig g_mapZoomCfg;
+lqol::BackgroundEcoConfig g_bgEcoCfg;
 lqol::ModPaths g_paths;
 std::string g_markersDataPath;
 lqol::MarkerManager g_markers;
 lqol::MapZoomPatcher g_mapZoom;
+lqol::BackgroundEcoController g_bgEco;
 lqol::TextInputOverlay g_textInput;
 bool g_pendingRebuildBlips = false;
 int g_prevDefaultIconId = -2;
@@ -181,6 +185,7 @@ uint64_t g_lastMainWriteTime = 0;
 uint64_t g_lastMarkersCfgWriteTime = 0;
 uint64_t g_lastMarkersDataWriteTime = 0;
 uint64_t g_lastMapZoomCfgWriteTime = 0;
+uint64_t g_lastBgEcoCfgWriteTime = 0;
 
 std::atomic<bool> g_bootRecorded{false};
 std::atomic<bool> g_bootCustomMarkers{false};
@@ -197,29 +202,34 @@ std::atomic<uint64_t> g_lastScriptTickMs{0};
 std::atomic<uint64_t> g_suppressHotkeysUntilMs{0};
 std::atomic<bool> g_vhKeyDown[256];
 
+std::mutex g_prioMutex;
 DWORD g_origPriorityClass = 0;
+DWORD g_preEcoPriorityClass = 0;
 bool g_priorityRaisedByUs = false;
+bool g_priorityLoweredByEco = false;
 bool g_loggedAlreadyHighPriority = false;
-bool g_worldPausedByEditor = false;
+bool g_worldPausedByMod = false;
 
 void logMsg(const std::string& msg);
 
 // Holds GTA VI's simulation at 0.01x (the minimum MISC::SET_TIME_SCALE allows, keeping scriptMain
-// and ViceHook's 2D overlay ticking smoothly) + pauses the in-game clock while the Marker Editor
-// modal is open. Always restored cleanly on close, cancel, focus loss, watchdog, or unload.
-void setEditorWorldPause(bool pause) {
+// and ViceHook's 2D overlay ticking smoothly) + pauses the in-game clock while either the Marker
+// Editor modal or opt-in background_eco auto_pause is active. Always restored cleanly on close,
+// cancel, focus return, watchdog, or unload.
+void syncWorldPause(bool editorWantsPause, bool ecoWantsPause) {
+    const bool pause = editorWantsPause || ecoWantsPause;
     if (pause) {
         if (nativeExists(kNativeSetTimeScale) != FALSE) {
             MISC::SET_TIME_SCALE(0.01f);
         }
-        if (!g_worldPausedByEditor) {
-            g_worldPausedByEditor = true;
+        if (!g_worldPausedByMod) {
+            g_worldPausedByMod = true;
             if (nativeExists(kNativePauseClock) != FALSE) {
                 CLOCK::PAUSE_CLOCK(TRUE, FALSE);
             }
         }
-    } else if (g_worldPausedByEditor) {
-        g_worldPausedByEditor = false;
+    } else if (g_worldPausedByMod) {
+        g_worldPausedByMod = false;
         if (nativeExists(kNativeSetTimeScale) != FALSE) {
             MISC::SET_TIME_SCALE(1.0f);
         }
@@ -230,7 +240,8 @@ void setEditorWorldPause(bool pause) {
 }
 
 void onPluginUnloadScriptThread() {
-    setEditorWorldPause(false);
+    syncWorldPause(false, false);
+    g_bgEco.shutdown(true);
     g_textInput.shutdown();
 }
 
@@ -246,7 +257,8 @@ const char* priorityClassName(DWORD pc) {
     }
 }
 
-void applyProcessPriority(bool enable, bool isShutdown = false) {
+void applyProcessPriority(bool enableAboveNormal, bool isShutdown = false, bool quiet = false) {
+    std::lock_guard<std::mutex> lock(g_prioMutex);
     const HANDLE proc = GetCurrentProcess();
     const DWORD cur = GetPriorityClass(proc);
     if (cur == 0) return;
@@ -255,7 +267,41 @@ void applyProcessPriority(bool enable, bool isShutdown = false) {
         g_origPriorityClass = cur;
     }
 
-    if (enable && !isShutdown) {
+    const bool ecoLower = !isShutdown && g_bgEco.wantsLowerCpuPriority();
+    if (ecoLower) {
+        if (!g_priorityLoweredByEco) {
+            g_preEcoPriorityClass = cur;
+            g_priorityLoweredByEco = true;
+        }
+        if (cur != BELOW_NORMAL_PRIORITY_CLASS && cur != IDLE_PRIORITY_CLASS) {
+            SetPriorityClass(proc, BELOW_NORMAL_PRIORITY_CLASS);
+        }
+        return;
+    }
+
+    if (g_priorityLoweredByEco) {
+        g_priorityLoweredByEco = false;
+        if (!isShutdown && enableAboveNormal) {
+            const DWORD target = (g_preEcoPriorityClass == HIGH_PRIORITY_CLASS ||
+                                  g_preEcoPriorityClass == REALTIME_PRIORITY_CLASS)
+                                     ? g_preEcoPriorityClass
+                                     : ABOVE_NORMAL_PRIORITY_CLASS;
+            if (SetPriorityClass(proc, target) != FALSE) {
+                if (target == ABOVE_NORMAL_PRIORITY_CLASS) g_priorityRaisedByUs = true;
+            }
+            return;
+        }
+        const DWORD restoreTo = g_preEcoPriorityClass ? g_preEcoPriorityClass
+                                                      : (g_origPriorityClass ? g_origPriorityClass : NORMAL_PRIORITY_CLASS);
+        SetPriorityClass(proc, restoreTo);
+        if (isShutdown) {
+            g_priorityRaisedByUs = false;
+            g_loggedAlreadyHighPriority = false;
+        }
+        return;
+    }
+
+    if (enableAboveNormal && !isShutdown) {
         // Never downgrade a process already running at Above Normal, High, or Realtime.
         if (cur == ABOVE_NORMAL_PRIORITY_CLASS || cur == HIGH_PRIORITY_CLASS || cur == REALTIME_PRIORITY_CLASS) {
             if (!g_priorityRaisedByUs && !g_loggedAlreadyHighPriority) {
@@ -268,22 +314,33 @@ void applyProcessPriority(bool enable, bool isShutdown = false) {
             const bool wasRaisedBefore = g_priorityRaisedByUs;
             g_priorityRaisedByUs = true;
             const DWORD now = GetPriorityClass(proc);
-            logMsg(std::string(wasRaisedBefore ? "Process priority re-raised: " : "Process priority raised: ") +
-                   priorityClassName(cur) + " -> " +
-                   priorityClassName(now ? now : ABOVE_NORMAL_PRIORITY_CLASS));
-        } else {
+            if (!quiet) {
+                logMsg(std::string(wasRaisedBefore ? "Process priority re-raised: " : "Process priority raised: ") +
+                       priorityClassName(cur) + " -> " +
+                       priorityClassName(now ? now : ABOVE_NORMAL_PRIORITY_CLASS));
+            }
+        } else if (!quiet) {
             char buf[96];
             std::snprintf(buf, sizeof buf, "Could not raise process priority (err=%lu)", GetLastError());
             logMsg(buf);
         }
     } else if (g_priorityRaisedByUs) {
         const DWORD restoreTo = g_origPriorityClass ? g_origPriorityClass : NORMAL_PRIORITY_CLASS;
-        if (SetPriorityClass(proc, restoreTo) != FALSE) {
+        if (SetPriorityClass(proc, restoreTo) != FALSE && !quiet) {
             logMsg(std::string("Process priority restored -> ") + priorityClassName(restoreTo));
         }
         g_priorityRaisedByUs = false;
         g_loggedAlreadyHighPriority = false;
     }
+}
+
+void onBackgroundEcoStateChanged(bool /*ecoActive*/, bool /*wantLowerPrio*/) {
+    bool wantAboveNormal = false;
+    {
+        std::lock_guard<std::mutex> lock(g_cfgMutex);
+        wantAboveNormal = g_mainCfg.features.aboveNormalPriority;
+    }
+    applyProcessPriority(wantAboveNormal, false, true);
 }
 
 std::string wideToUtf8(const std::wstring& w) {
@@ -743,7 +800,7 @@ void loadOrCreateMainConfig(bool isReload) {
     g_mapZoom.setDefault2DMap(eff2D);
     if (isReload) {
         g_mapZoom.syncDefault2DFlag();
-        applyProcessPriority(next.features.aboveNormalPriority);
+        lqol::BackgroundEcoConfig ecoSnap{};
         lqol::MapZoomLimits zlim{};
         bool zEn = false;
         {
@@ -751,7 +808,10 @@ void loadOrCreateMainConfig(bool isReload) {
             zEn = (!bootRec || g_bootUnlimitedMapZoom.load(std::memory_order_acquire)) &&
                   g_mainCfg.features.unlimitedMapZoom;
             zlim = g_mapZoomCfg.toLimits();
+            ecoSnap = g_bgEcoCfg;
         }
+        g_bgEco.configure(next.features.backgroundEco, ecoSnap);
+        applyProcessPriority(next.features.aboveNormalPriority);
         g_mapZoom.applySettings(zEn, zlim);
 
         std::string needRestart;
@@ -814,6 +874,39 @@ void loadOrCreateMapZoomConfig(bool isReload) {
     if (isReload) {
         logMsg("Reloaded LeaveretsQoL\\unlimited_map_zoom\\config.json");
         toast("leaveret's QoL: Unlimited Map Zoom config reloaded");
+    }
+}
+
+void loadOrCreateBgEcoConfig(bool isReload) {
+    ensureDirExists(g_paths.rootDir);
+    ensureDirExists(g_paths.bgEcoDir);
+    lqol::BackgroundEcoConfig next{};
+    std::string err;
+    if (next.loadFromFile(g_paths.bgEcoConfigPath, &err)) {
+        if (!err.empty()) logMsg("background_eco config warning: " + err);
+    } else {
+        if (isReload) {
+            logMsg("background_eco config reload failed (" + err + "), keeping previous");
+            toast("leaveret's QoL: background_eco\\config.json parse error");
+            return;
+        }
+        if (next.saveToFile(g_paths.bgEcoConfigPath)) {
+            logMsg("Created default background eco config at " + g_paths.bgEcoConfigPath);
+        } else {
+            logMsg("Could not write default background eco config at " + g_paths.bgEcoConfigPath);
+        }
+    }
+    g_lastBgEcoCfgWriteTime = fileWriteTime(g_paths.bgEcoConfigPath);
+    bool ecoEn = false;
+    {
+        std::lock_guard<std::mutex> lock(g_cfgMutex);
+        g_bgEcoCfg = next;
+        ecoEn = g_mainCfg.features.backgroundEco;
+    }
+    g_bgEco.configure(ecoEn, next);
+    if (isReload) {
+        logMsg("Reloaded LeaveretsQoL\\background_eco\\config.json");
+        toast("leaveret's QoL: Background Eco config reloaded");
     }
 }
 
@@ -970,6 +1063,8 @@ void scriptMain() {
 
     loadOrCreateMarkersConfig(false);
     loadOrCreateMapZoomConfig(false);
+    g_bgEco.setCallbacks(&logMsg, &onBackgroundEcoStateChanged);
+    loadOrCreateBgEcoConfig(false);
 
     LiveMapBackend backend;
     const uintptr_t gameBase = resolveGameBase();
@@ -983,7 +1078,22 @@ void scriptMain() {
             regUnload(g_module, &onPluginUnloadScriptThread);
         }
     }
-    logMsg("leaveret's QoL v2.2.4 started (" + g_textInput.capabilitySummary() + ")");
+    logMsg("leaveret's QoL v2.3.0 started (" + g_textInput.capabilitySummary() + ")");
+    {
+        std::lock_guard<std::mutex> lock(g_cfgMutex);
+        if (g_mainCfg.features.backgroundEco) {
+            char buf[200];
+            std::snprintf(buf, sizeof buf,
+                          "Background Eco: active (trigger=%s delay=%dms fps=%d audio=%s prio=%d qos=%d pause=%d)",
+                          lqol::ecoTriggerModeName(g_bgEcoCfg.trigger), g_bgEcoCfg.delayMs,
+                          g_bgEcoCfg.targetFps, lqol::ecoAudioModeName(g_bgEcoCfg.audioMode),
+                          g_bgEcoCfg.lowerCpuPriority ? 1 : 0, g_bgEcoCfg.ecoQos ? 1 : 0,
+                          g_bgEcoCfg.autoPause ? 1 : 0);
+            logMsg(buf);
+        } else {
+            logMsg("Background Eco: disabled at startup (no watcher thread or WASAPI session)");
+        }
+    }
 
     if (bootUnlimitedZoom || bootDefault2D) {
         std::string zoomStatus;
@@ -1005,7 +1115,8 @@ void scriptMain() {
 
     for (;;) {
         if (g_shuttingDown.load(std::memory_order_acquire)) {
-            setEditorWorldPause(false);
+            syncWorldPause(false, false);
+            g_bgEco.shutdown(true);
             applyProcessPriority(false, true);
             g_textInput.shutdown();
             g_mapZoom.uninstall();
@@ -1017,7 +1128,7 @@ void scriptMain() {
         const uint64_t loopNowMs = GetTickCount64();
         // If scriptMain just resumed after a pause (Pause Map / Pause Menu / loading), drop any
         // queued hotkeys and keep hotkeys quiet for 400 ms so map-exit keys (like Ctrl/Esc/K) never fire.
-        if (loopNowMs > prevTickMs && (loopNowMs - prevTickMs) > 250) {
+        if (!g_bgEco.isEcoActive() && loopNowMs > prevTickMs && (loopNowMs - prevTickMs) > 250) {
             g_suppressHotkeysUntilMs.store(loopNowMs + 400, std::memory_order_release);
             g_wantRenameMarker.store(false, std::memory_order_relaxed);
             g_wantPinOrRemove.store(false, std::memory_order_relaxed);
@@ -1073,27 +1184,26 @@ void scriptMain() {
         }
 
         // Poll full in-game Custom Marker Editor (Name + Color + Icon + live preview + world pause).
+        bool editorWantsPause = false;
         {
             lqol::MarkerEditResult editRes{};
             std::string diag;
             const auto st = g_textInput.tick(&editRes, &diag);
             if (st == lqol::TextInputOverlay::PollStatus::Active) {
-                setEditorWorldPause(true);
-            } else {
-                setEditorWorldPause(false);
-                if (st == lqol::TextInputOverlay::PollStatus::Submitted) {
-                    ensureDirExists(g_paths.markersDir);
-                    const std::string msg = g_markers.applyMarkerEdit(
-                        backend, markersSnap, editRes.markerId, editRes.label,
-                        editRes.iconId, editRes.iconRaw, editRes.color, g_markersDataPath);
-                    g_lastMarkersDataWriteTime = fileWriteTime(g_markersDataPath);
-                    logMsg(msg + " [" + diag + "]");
-                    toast(msg);
-                } else if (st == lqol::TextInputOverlay::PollStatus::Cancelled) {
-                    logMsg("Marker editor cancelled [" + diag + "]");
-                }
+                editorWantsPause = true;
+            } else if (st == lqol::TextInputOverlay::PollStatus::Submitted) {
+                ensureDirExists(g_paths.markersDir);
+                const std::string msg = g_markers.applyMarkerEdit(
+                    backend, markersSnap, editRes.markerId, editRes.label,
+                    editRes.iconId, editRes.iconRaw, editRes.color, g_markersDataPath);
+                g_lastMarkersDataWriteTime = fileWriteTime(g_markersDataPath);
+                logMsg(msg + " [" + diag + "]");
+                toast(msg);
+            } else if (st == lqol::TextInputOverlay::PollStatus::Cancelled) {
+                logMsg("Marker editor cancelled [" + diag + "]");
             }
         }
+        syncWorldPause(editorWantsPause, g_bgEco.wantsWorldPause());
 
         const bool allowHotkeys = !g_textInput.isBlockingGameInput() &&
                                   !g_mapZoom.isPauseMapRecentlyActive(400) &&
@@ -1113,7 +1223,7 @@ void scriptMain() {
                         logMsg(msg);
                         toast(msg);
                     } else if (g_textInput.openMarkerEditor(sel.id, sel.label, sel.iconId, sel.iconRaw, sel.color)) {
-                        setEditorWorldPause(true);
+                        syncWorldPause(true, g_bgEco.wantsWorldPause());
                         logMsg("Opened marker editor for \"" + sel.label + "\"");
                     }
                 }
@@ -1188,6 +1298,10 @@ void scriptMain() {
             if (zwt != 0 && zwt != g_lastMapZoomCfgWriteTime) {
                 loadOrCreateMapZoomConfig(true);
             }
+            const uint64_t ewt = fileWriteTime(g_paths.bgEcoConfigPath);
+            if (ewt != 0 && ewt != g_lastBgEcoCfgWriteTime) {
+                loadOrCreateBgEcoConfig(true);
+            }
             const uint64_t dwt = fileWriteTime(g_markersDataPath);
             if (dwt != 0 && dwt != g_lastMarkersDataWriteTime) {
                 g_lastMarkersDataWriteTime = dwt;
@@ -1212,6 +1326,7 @@ void scriptMain() {
             }
         }
 
+        g_bgEco.paceScriptFrame(g_textInput.isActive(), g_shuttingDown);
         scriptWait(0);
     }
 }
@@ -1227,6 +1342,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
         keyboardHandlerRegister(onKeyboard);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_shuttingDown.store(true, std::memory_order_release);
+        g_bgEco.shutdown(false);
         applyProcessPriority(false, true);
         g_textInput.shutdown();
         g_mapZoom.uninstall();
