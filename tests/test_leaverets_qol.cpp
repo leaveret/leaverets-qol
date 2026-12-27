@@ -1,0 +1,638 @@
+#include "blip_preview.h"
+#include "colors.h"
+#include "config.h"
+#include "icons.h"
+#include "json.h"
+#include "keys.h"
+#include "map_zoom.h"
+#include "marker_store.h"
+#include "text_input.h"
+#include "ttpf.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <string>
+
+using namespace lqol;
+
+namespace {
+
+struct MockBlip {
+    Vec3 pos;
+    uint32_t style = 0;
+    uint32_t sprite = 0;
+    uint32_t color = 0;
+    bool useCustomRgb = false;
+    uint32_t customRgb = 0;
+    uint32_t rangeMod = 0;
+    std::string label;
+    bool useFilterRow = false;
+    std::string filterRowLabel;
+    std::set<uint32_t> modifiers;
+};
+
+class MockMapBackend final : public IMapBackend {
+public:
+    bool worldReady = true;
+    bool hasWaypoint = false;
+    Vec3 waypoint{};
+    int waypointTargetBlipId = 0;
+    Vec3 playerPos{100.0f, 200.0f, 25.0f};
+    mutable int nextBlipId = 100;
+    mutable std::map<int, MockBlip> blips;
+    mutable int clearWaypointCalls = 0;
+
+    bool isWorldReady() const override { return worldReady; }
+    bool getWaypoint(Vec3* out) const override {
+        if (!hasWaypoint) return false;
+        *out = waypoint;
+        return true;
+    }
+    bool isWaypointTargetingBlip(int blipId) const override {
+        return hasWaypoint && waypointTargetBlipId != 0 && waypointTargetBlipId == blipId;
+    }
+    void clearWaypoint() const override {
+        const_cast<MockMapBackend*>(this)->hasWaypoint = false;
+        const_cast<MockMapBackend*>(this)->waypointTargetBlipId = 0;
+        ++clearWaypointCalls;
+    }
+    bool getPlayerPos(Vec3* out) const override {
+        if (!worldReady) return false;
+        *out = playerPos;
+        return true;
+    }
+    int createBlip(const BlipCreateSpec& spec) const override {
+        const int id = nextBlipId++;
+        MockBlip mb{spec.pos, spec.styleHash, spec.spriteHash, spec.colorModHash,
+                    spec.useCustomRgb, spec.customRgb, spec.rangeModHash,
+                    spec.label, spec.useFilterRow, spec.filterRowLabel, {}};
+        if (spec.rangeModHash != 0) mb.modifiers.insert(spec.rangeModHash);
+        if (spec.colorModHash != 0) mb.modifiers.insert(spec.colorModHash);
+        blips[id] = std::move(mb);
+        return id;
+    }
+    bool blipExists(int blipId) const override { return blips.find(blipId) != blips.end(); }
+    void removeBlip(int blipId) const override { blips.erase(blipId); }
+    bool addBlipModifier(int blipId, uint32_t modifierHash) const override {
+        auto it = blips.find(blipId);
+        if (it == blips.end()) return false;
+        it->second.modifiers.insert(modifierHash);
+        return true;
+    }
+    bool removeBlipModifier(int blipId, uint32_t modifierHash) const override {
+        auto it = blips.find(blipId);
+        if (it == blips.end()) return false;
+        it->second.modifiers.erase(modifierHash);
+        return true;
+    }
+};
+
+void testJsonParserAndComments() {
+    const std::string jsonc = R"({
+        // Line comment
+        "schema_version": 5,
+        /* Block comment */
+        "nested": {
+            "flag": true,
+            "items": [1, 2.5, "hello \"world\"",],
+        },
+    })";
+    JsonValue v;
+    std::string err;
+    assert(JsonValue::parse(jsonc, &v, &err));
+    assert(v.getInt("schema_version", 0) == 5);
+    const JsonValue* nested = v.find("nested");
+    assert(nested && nested->getBool("flag", false));
+    const JsonValue* items = nested->find("items");
+    assert(items && items->isArray() && items->asArray().size() == 3);
+    assert(items->asArray()[2].asString() == "hello \"world\"");
+
+    JsonValue reparsed;
+    assert(JsonValue::parse(v.dump(2), &reparsed, &err));
+    assert(reparsed.find("nested")->find("items")->asArray()[2].asString() == "hello \"world\"");
+    std::printf("[PASS] testJsonParserAndComments\n");
+}
+
+void testKeyCombos() {
+    KeyCombo k{}, sk{}, ak{}, csf7{}, empty{};
+    assert(parseKeyCombo("K", &k));
+    assert(parseKeyCombo("Shift+K", &sk));
+    assert(parseKeyCombo("Alt+K", &ak));
+    assert(parseKeyCombo("Ctrl+Shift+F7", &csf7));
+    assert(parseKeyCombo("", &empty) && !empty.valid());
+
+    assert(k.matches('K', false, false, false));
+    assert(!k.matches('K', false, true, false));
+    assert(sk.matches('K', false, true, false));
+    assert(ak.matches('K', false, false, true));
+    assert(csf7.matches(0x76, true, true, false));
+    assert(formatKeyCombo(csf7) == "Ctrl+Shift+F7");
+    std::printf("[PASS] testKeyCombos\n");
+}
+
+void testPathsAndSplitConfigsRoundTrip() {
+    const ModPaths paths = ModPaths::fromBaseDir("C:\\Games\\VODKA\\plugins\\", '\\');
+    assert(paths.rootDir == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\");
+    assert(paths.mainConfigPath == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\LeaveretsQoL.json");
+    assert(paths.markersDir == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\custom_markers\\");
+    assert(paths.markersConfigPath == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\custom_markers\\config.json");
+    assert(paths.iconsCatalogPath == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\custom_markers\\icons.txt");
+    assert(paths.colorsCatalogPath == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\custom_markers\\colors.txt");
+    assert(paths.mapZoomDir == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\unlimited_map_zoom\\");
+    assert(paths.mapZoomConfigPath == "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\unlimited_map_zoom\\config.json");
+    assert(paths.resolveMarkersDataPath("markers.json", '\\') ==
+           "C:\\Games\\VODKA\\plugins\\LeaveretsQoL\\custom_markers\\markers.json");
+
+    MainConfig mainCfg;
+    assert(mainCfg.features.customMarkers);
+    assert(mainCfg.features.unlimitedMapZoom);
+    assert(mainCfg.features.default2DMap);
+    assert(mainCfg.features.aboveNormalPriority);
+    mainCfg.general.notifications = false;
+    mainCfg.features.customMarkers = false;
+    mainCfg.features.unlimitedMapZoom = false;
+    mainCfg.features.default2DMap = false;
+    mainCfg.features.aboveNormalPriority = false;
+    MainConfig mainLoaded;
+    std::string err;
+    assert(mainLoaded.deserialize(mainCfg.serialize(), &err));
+    assert(!mainLoaded.general.notifications);
+    assert(!mainLoaded.features.customMarkers);
+    assert(!mainLoaded.features.unlimitedMapZoom);
+    assert(!mainLoaded.features.default2DMap);
+    assert(!mainLoaded.features.aboveNormalPriority);
+
+    MapZoomConfig zcfg;
+    assert(std::fabs(zcfg.minZoom - 0.015f) < 1e-4f);
+    assert(std::fabs(zcfg.maxZoom - 25.0f) < 1e-4f);
+    assert(std::fabs(zcfg.maxZoomInterior - 13.0f) < 1e-4f);
+    assert(std::fabs(zcfg.farClip - 500000.0f) < 1.0f);
+    zcfg.minZoom = 0.005f;
+    zcfg.maxZoom = 250.0f;
+    zcfg.maxZoomInterior = 150.0f;
+    zcfg.farClip = 800000.0f;
+    MapZoomConfig zloaded;
+    assert(zloaded.deserialize(zcfg.serialize(), &err));
+    assert(std::fabs(zloaded.minZoom - 0.005f) < 1e-4f);
+    assert(std::fabs(zloaded.maxZoom - 250.0f) < 1e-4f);
+    assert(std::fabs(zloaded.maxZoomInterior - 150.0f) < 1e-4f);
+    assert(std::fabs(zloaded.farClip - 800000.0f) < 1.0f);
+
+    // Map zoom sanitizer, auto far-clip scaling, and x64 hook/far-clip signature checks.
+    const MapZoomLimits clamped = sanitizeMapZoomLimits(0.0f, 5000.0f, -2.0f, 100.0f);
+    assert(clamped.minZoom >= 0.001f && clamped.maxZoom <= 1000.0f && clamped.maxZoomInterior >= 1.0f);
+    assert(clamped.farClip >= kStockMapFarClip);
+    assert(effectiveFarClipForZoom(clamped) >= 2000000.0f);
+    assert(matchesUpdateViewportPrologue(kMapUpdateViewportPrologue.data(), kMapUpdateViewportPrologue.size()));
+    assert(matchesSetZoomPrologue(kMapSetZoomPrologue.data(), kMapSetZoomPrologue.size()));
+    assert(matchesToggleTargetsPrologue(kMapToggleTargetsPrologue.data(), kMapToggleTargetsPrologue.size()));
+    assert(matchesFarClipSignature(kMapFarClipSignature.data(), kMapFarClipSignature.size()));
+    assert(matchesMapOpen2DSignature(kMapOpen2DSignature.data(), kMapOpen2DSignature.size()));
+    uint8_t jmp[14] = {};
+    encodeAbsJmp14(jmp, 0x00007FFBF1234567ull);
+    assert(jmp[0] == 0xFF && jmp[1] == 0x25 && jmp[2] == 0x00 && jmp[5] == 0x00);
+    assert(jmp[6] == 0x67 && jmp[11] == 0x7F && jmp[12] == 0x00 && jmp[13] == 0x00);
+
+    MapMarkersConfig mcfg;
+    assert(mcfg.defaultStyle == "player_marker");
+    assert(mcfg.blipIconId == 1);
+    assert(mcfg.blipIconRaw.empty());
+    assert(mcfg.defaultColor.presetId == 1);
+    assert(mcfg.renameMarkerKey.matches('K', true, false, false));
+    assert(mcfg.markerLabel == "Custom Marker");
+    assert(mcfg.pauseMapFilterRow);
+    assert(mcfg.filterRowLabel == "Custom Markers");
+    assert(mcfg.minimapRangeMeters < 0.0f);
+    assert(!mcfg.undoLastKey.valid());
+    assert(std::fabs(mcfg.removeRadiusMeters - 5.0f) < 0.01f);
+
+    mcfg.removeRadiusMeters = 80.0f;
+    mcfg.pauseMapFilterRow = false;
+    mcfg.filterRowLabel = "My Pins";
+    assert(parseColorValue("#111111", &mcfg.defaultColor));
+    assert(mcfg.defaultColor.isCustomRgb && mcfg.defaultColor.customRgb == 0x111111u);
+    mcfg.blipIconId = 19;  // Gun Store
+    mcfg.markerLabel = "Spot";
+    mcfg.minimapRangeMeters = 120.0f;
+    mcfg.nativeRange = "short";
+    mcfg.dataFile = "my_pins.json";
+    assert(parseKeyCombo("F7", &mcfg.pinOrRemoveKey));
+
+    MapMarkersConfig mloaded;
+    const std::string serializedCfg = mcfg.serialize();
+    assert(serializedCfg.find("\"blip_icon\": 19") != std::string::npos);
+    assert(serializedCfg.find("\"default_color\": \"#111111\"") != std::string::npos);
+    assert(serializedCfg.find("\"rename_marker\": \"Ctrl+K\"") != std::string::npos);
+    assert(serializedCfg.find("blip_scale") == std::string::npos);
+    assert(serializedCfg.find("cycle_sprite") == std::string::npos);
+    assert(mloaded.deserialize(serializedCfg, &err));
+    assert(std::fabs(mloaded.removeRadiusMeters - 80.0f) < 0.01f);
+    assert(!mloaded.pauseMapFilterRow);
+    assert(mloaded.filterRowLabel == "My Pins");
+    assert(mloaded.defaultColor.isCustomRgb && mloaded.defaultColor.customRgb == 0x111111u);
+    assert(mloaded.blipIconId == 19);
+    assert(mloaded.markerLabel == "Spot");
+    assert(std::fabs(mloaded.minimapRangeMeters - 120.0f) < 0.01f);
+    assert(mloaded.nativeRange == "short");
+    assert(mloaded.pinOrRemoveKey.vk == 0x76);
+    assert(mloaded.dataFile == "my_pins.json");
+    std::printf("[PASS] testPathsAndSplitConfigsRoundTrip\n");
+}
+
+void testCustomMarkersAndDynamicRange() {
+    MockMapBackend backend;
+    MapMarkersConfig cfg;
+    cfg.removeRadiusMeters = 60.0f;
+    cfg.clearWaypointAfterPin = true;
+    cfg.pinPlayerWhenNoWaypoint = true;
+    cfg.maxMarkers = 0;
+
+    MarkerManager mgr;
+    ColorValue gold{};
+    assert(parseColorValue(1, &gold));
+    mgr.setActiveColorFromConfig(gold);
+
+    // Default uses native BLIP_STYLE_PLAYER_MARKER (0x25ED0947) + icon ID 1 (Wanted Star) + "Custom Marker" + Pause Map filter row.
+    cfg.removeRadiusMeters = 5.0f;
+    for (int i = 0; i < 25; ++i) {
+        backend.hasWaypoint = true;
+        backend.waypoint = Vec3{float(i) * 200.0f, 0.0f, 0.0f};
+        const std::string msg = mgr.onPinOrRemove(backend, true, cfg, "");
+        assert(msg.find("placed") != std::string::npos);
+        assert(!backend.hasWaypoint);
+    }
+    assert(mgr.count() == 25);
+    assert(backend.blips.size() == 25);
+    const MockBlip& firstBlip = backend.blips.begin()->second;
+    assert(firstBlip.style == kStylePlayerMarker);
+    assert(firstBlip.sprite == joaat32("blip_wanted_star"));
+    assert(firstBlip.label == "Custom Marker");
+    assert(firstBlip.useFilterRow);
+    assert(firstBlip.filterRowLabel == "Custom Markers");
+
+    // Changing config.json blip_icon to ID 17 (Bank) places new markers with Bank icon,
+    // and 10 m away from marker #0 adds instead of deleting (remove_radius_meters = 5).
+    cfg.blipIconId = 17;
+    backend.hasWaypoint = true;
+    backend.waypoint = Vec3{10.0f, 0.0f, 0.0f};
+    backend.waypointTargetBlipId = 0;
+    const std::string addBank = mgr.onPinOrRemove(backend, true, cfg, "");
+    assert(addBank.find("placed") != std::string::npos);
+    assert(mgr.count() == 26);
+    assert(mgr.markers().back().iconId == 17);
+    assert(backend.blips[mgr.markers().back().liveBlipId].sprite == 0x8A7166BCu);
+    assert(mgr.onUndoLast(backend, "").find("Undid") != std::string::npos);
+    assert(mgr.count() == 25);
+    cfg.blipIconId = 1;
+
+    // Selecting a middle marker (#12) via waypoint target blip deletes THAT exact marker, not the last one!
+    const int midBlipId = mgr.markers()[12].liveBlipId;
+    const uint64_t midMarkerId = mgr.markers()[12].id;
+    backend.hasWaypoint = true;
+    backend.waypoint = Vec3{2400.0f, 0.0f, 0.0f};
+    backend.waypointTargetBlipId = midBlipId;
+    const std::string delMid = mgr.onPinOrRemove(backend, true, cfg, "");
+    assert(delMid.find("Removed \"Custom Marker\"") != std::string::npos);
+    assert(mgr.count() == 24);
+    assert(backend.blips.find(midBlipId) == backend.blips.end());
+    for (const auto& m : mgr.markers()) assert(m.id != midMarkerId);
+
+    // Clicking empty ground 30 m away from marker #0 adds a new marker instead of removing marker #0.
+    backend.hasWaypoint = true;
+    backend.waypoint = Vec3{30.0f, 0.0f, 0.0f};
+    backend.waypointTargetBlipId = 0;
+    const std::string addNear = mgr.onPinOrRemove(backend, true, cfg, "");
+    assert(addNear.find("placed") != std::string::npos);
+    assert(mgr.count() == 25);
+
+    // Undo that extra marker so indices [0]=(0,0), [1]=(200,0) stay clean for range tests below.
+    assert(mgr.onUndoLast(backend, "").find("Undid") != std::string::npos);
+    assert(mgr.count() == 24);
+
+    // Dynamic minimap_range_meters = 100 m: marker at (0,0) is within 100 m (visible on minimap),
+    // marker at (200,0) is > 105 m (gets BLIP_MODIFIER_PAUSE_MAP_ONLY).
+    cfg.minimapRangeMeters = 100.0f;
+    backend.playerPos = Vec3{10.0f, 0.0f, 0.0f};
+    mgr.updateMinimapVisibility(backend, true, cfg);
+    const int id0 = mgr.markers()[0].liveBlipId;
+    const int id1 = mgr.markers()[1].liveBlipId;
+    assert(backend.blips[id0].modifiers.count(kModPauseMapOnly) == 0);
+    assert(backend.blips[id1].modifiers.count(kModPauseMapOnly) == 1);
+
+    // Move player near marker #1 at (200,0) -> marker #1 appears on minimap, marker #0 hides from minimap.
+    backend.playerPos = Vec3{190.0f, 0.0f, 0.0f};
+    mgr.updateMinimapVisibility(backend, true, cfg);
+    assert(backend.blips[id0].modifiers.count(kModPauseMapOnly) == 1);
+    assert(backend.blips[id1].modifiers.count(kModPauseMapOnly) == 0);
+
+    // Pause-map-only mode (minimap_range_meters = 0) applies BLIP_MODIFIER_PAUSE_MAP_ONLY to all markers.
+    cfg.minimapRangeMeters = 0.0f;
+    assert(mgr.rebuildLiveBlips(backend, true, cfg, true) == 24);
+    for (const auto& kv : backend.blips) {
+        assert(kv.second.modifiers.count(kModPauseMapOnly) == 1);
+    }
+
+    // Native range preset "short" applies BLIP_MODIFIER_SHORT_RANGE (0x52521B55).
+    cfg.minimapRangeMeters = -1.0f;
+    cfg.nativeRange = "short";
+    cfg.defaultStyle = "safehouse";
+    assert(mgr.rebuildLiveBlips(backend, true, cfg, true) == 24);
+    assert(backend.blips.begin()->second.style == kStyleSafehouse);
+    assert(backend.blips.begin()->second.modifiers.count(kModShortRange) == 1);
+
+    // Per-marker custom label, numeric icon ID, Black (11), and #111111 hex color persistence + custom removal toast.
+    MarkerManager customNamed;
+    std::string err;
+    assert(customNamed.deserializeMarkers(R"({
+        "active_color": 11,
+        "markers": [
+            {"id": 1, "label": "Secret Stash", "x": 500, "y": 600, "z": 10, "style": "player_marker", "icon": 8, "color": "#111111", "scale": 1},
+            {"id": 2, "label": "La Polilla Negra", "x": 900, "y": 900, "z": 10, "style": "player_marker", "icon": 79, "color": 11, "scale": 1}
+        ]
+    })", &err));
+    assert(customNamed.count() == 2);
+    assert(customNamed.activeColor().presetId == 11);
+    assert(customNamed.activeColorDisplayName() == "Black");
+    assert(customNamed.markers()[0].label == "Secret Stash");
+    assert(customNamed.markers()[0].iconId == 8);
+    assert(customNamed.markers()[0].color.isCustomRgb && customNamed.markers()[0].color.customRgb == 0x111111u);
+    assert(customNamed.markers()[1].iconId == 79);
+    assert(customNamed.markers()[1].color.presetId == 11);
+    assert(customNamed.syncBlips(backend, true, cfg) == 2);
+    const int stashBlipId = customNamed.markers()[0].liveBlipId;
+    const int gangBlipId = customNamed.markers()[1].liveBlipId;
+    assert(backend.blips[stashBlipId].label == "Secret Stash");
+    assert(backend.blips[stashBlipId].sprite == joaat32("blip_cash"));
+    assert(backend.blips[stashBlipId].useCustomRgb && backend.blips[stashBlipId].customRgb == 0x111111u);
+    assert(backend.blips[gangBlipId].sprite == 0xD313BF42u);
+    assert(backend.blips[gangBlipId].useCustomRgb && backend.blips[gangBlipId].customRgb == 0x000000u);
+
+    // Cycle color wraps through all 11 presets (1=Gold .. 10=Grey .. 11=Black -> 1=Gold).
+    assert(customNamed.onCycleColor().find("Gold") != std::string::npos);
+    for (int step = 0; step < 9; ++step) customNamed.onCycleColor();
+    assert(customNamed.onCycleColor().find("Black") != std::string::npos);
+    assert(customNamed.activeColor().presetId == 11);
+
+    // Hot-reloading config default icon (1 -> 11) updates markers that matched old default without touching custom icons!
+    cfg.blipIconId = 11;
+    assert(customNamed.rebuildLiveBlips(backend, true, cfg, true, 1, "") == 2);
+    assert(customNamed.markers()[0].iconId == 8);   // untouched custom icon!
+    assert(customNamed.markers()[1].iconId == 79);  // untouched custom icon!
+    cfg.blipIconId = 1;
+
+    // Test findSelectedMarker + applyMarkerEdit (Ctrl+K full editor flow: Name + Icon + Color).
+    backend.hasWaypoint = true;
+    backend.waypoint = Vec3{500.0f, 600.0f, 10.0f};
+    backend.waypointTargetBlipId = customNamed.markers()[0].liveBlipId;
+    MarkerEntry selEntry{};
+    assert(customNamed.findSelectedMarker(backend, cfg, &selEntry));
+    assert(selEntry.id == 1 && selEntry.label == "Secret Stash" && selEntry.iconId == 8);
+    ColorValue cyan{};
+    assert(parseColorValue(5, &cyan));
+    const std::string editMsg =
+        customNamed.applyMarkerEdit(backend, cfg, selEntry.id, "  Gizli Kasa  ", 19, "", cyan, "");
+    assert(editMsg.find("Updated \"Gizli Kasa\"") != std::string::npos);
+    assert(customNamed.markers()[0].label == "Gizli Kasa");
+    assert(customNamed.markers()[0].iconId == 19);
+    assert(customNamed.markers()[0].color.presetId == 5);
+    assert(backend.blips[customNamed.markers()[0].liveBlipId].label == "Gizli Kasa");
+    assert(backend.blips[customNamed.markers()[0].liveBlipId].sprite == findIconById(19)->hash);
+    assert(backend.blips[customNamed.markers()[0].liveBlipId].color == findColorById(5)->modifierHash);
+    assert(!backend.hasWaypoint);
+
+    // Empty label falls back safely to previous label while still applying color/icon changes.
+    ColorValue customHex{};
+    assert(parseColorValue("#22CC88", &customHex));
+    const std::string editMsg2 =
+        customNamed.applyMarkerEdit(backend, cfg, selEntry.id, "   ", 44, "", customHex, "");
+    assert(editMsg2.find("Updated \"Gizli Kasa\"") != std::string::npos);
+    assert(customNamed.markers()[0].label == "Gizli Kasa");
+    assert(customNamed.markers()[0].iconId == 44);
+    assert(customNamed.markers()[0].color.isCustomRgb && customNamed.markers()[0].color.customRgb == 0x22CC88u);
+    assert(backend.blips[customNamed.markers()[0].liveBlipId].useCustomRgb);
+    assert(backend.blips[customNamed.markers()[0].liveBlipId].customRgb == 0x22CC88u);
+
+    // Re-select via waypoint & remove.
+    backend.hasWaypoint = true;
+    backend.waypoint = Vec3{500.0f, 600.0f, 10.0f};
+    backend.waypointTargetBlipId = customNamed.markers()[0].liveBlipId;
+    const std::string delStash = customNamed.onPinOrRemove(backend, true, cfg, "");
+    assert(delStash.find("Removed \"Gizli Kasa\"") != std::string::npos);
+
+    // Icon & color catalog integrity checks.
+    assert(iconCatalogCount() == 95);
+    assert(std::string(findIconById(0)->displayName).find("Destination") != std::string::npos);
+    assert(std::string(findIconById(44)->displayName).find("Large X") != std::string::npos);
+    assert(std::string(findIconById(79)->displayName).find("La Polilla Negra") != std::string::npos);
+    for (int i = 0; i < iconCatalogCount(); ++i) {
+        const IconCatalogEntry& e = iconCatalogEntry(i);
+        assert(e.id == i);
+        assert(findIconById(i) == &e);
+        if (i >= 1 && i <= 56) {
+            assert(e.gameName[0] != '\0');
+            assert(joaat32(e.gameName) == e.hash);
+        }
+    }
+    assert(colorCatalogCount() == 12);
+    assert(std::string(findColorById(11)->displayName) == "Black");
+    assert(formatColorCatalogText().find("#111111") != std::string::npos);
+    ColorValue cGold{}, cBlack{}, cHex{};
+    assert(parseColorValue(1, &cGold));
+    assert(parseColorValue(11, &cBlack));
+    assert(parseColorValue("#44AABB", &cHex));
+    assert(colorPreviewRgb(cGold) == 0xE6B84Cu);
+    assert(colorPreviewRgb(cBlack) == 0x101014u);
+    assert(colorPreviewRgb(cHex) == 0x44AABBu);
+    assert(colorHexString(cHex) == "#44AABB");
+
+    // Save/load round-trip (always serializes numeric "icon", numeric/hex "color", and "label") & clear all.
+    const std::string saved = mgr.serializeMarkers();
+    assert(saved.find("\"label\": \"Custom Marker\"") != std::string::npos);
+    assert(saved.find("\"icon\": 1") != std::string::npos);
+    assert(saved.find("\"color\": 1") != std::string::npos);
+    assert(saved.find("active_sprite") == std::string::npos);
+    MarkerManager reloaded;
+    assert(reloaded.deserializeMarkers(saved, &err));
+    assert(reloaded.count() == 24);
+    assert(reloaded.onClearAll(backend, "").find("Cleared 24") != std::string::npos);
+    assert(reloaded.count() == 0);
+    std::printf("[PASS] testCustomMarkersAndDynamicRange\n");
+}
+
+void testTextEditBuffer() {
+    TextEditBuffer buf;
+    buf.reset("Custom Marker", true);
+    assert(buf.selectAll && buf.value == "Custom Marker");
+
+    // Typing replaces pre-selected initial text immediately.
+    assert(buf.insertUtf8("Kasa"));
+    assert(!buf.selectAll && buf.value == "Kasa" && buf.caret == 4);
+
+    // UTF-8 Turkish characters + Backspace delete whole codepoints cleanly.
+    assert(buf.insertUtf8(" \xC3\x87\xC4\x9F\xC4\xB1\xC3\xB6\xC5\x9F\xC3\xBC"));  // " Çğıöşü"
+    assert(TextEditBuffer::codepointCount(buf.value) == 11);
+    assert(buf.handleKey(0x08, false, false, false) == TextEditAction::Changed);  // Backspace removes 'ü'
+    assert(TextEditBuffer::codepointCount(buf.value) == 10);
+
+    // Ctrl+Backspace removes the whole second word.
+    assert(buf.handleKey(0x08, true, false, false) == TextEditAction::Changed);
+    assert(buf.value == "Kasa ");
+
+    // Ctrl+A + Ctrl+V replaces all with trimmed single-line clipboard text.
+    assert(buf.handleKey('A', true, false, false) == TextEditAction::None && buf.selectAll);
+    assert(buf.handleKey('V', true, false, false, "  Yeni Nokta\r\nIkinci Satir") == TextEditAction::Changed);
+    assert(buf.value == "  Yeni Nokta");
+    assert(TextEditBuffer::trimUtf8(buf.value) == "Yeni Nokta");
+
+    // Ctrl+C copies current value; Enter submits; Esc cancels.
+    std::string copied;
+    assert(buf.handleKey('C', true, false, false, "", &copied) == TextEditAction::None);
+    assert(copied == "  Yeni Nokta");
+    assert(buf.handleKey(0x0D, false, false, false) == TextEditAction::Submit);
+    assert(buf.handleKey(0x1B, false, false, false) == TextEditAction::Cancel);
+    std::printf("[PASS] testTextEditBuffer\n");
+}
+
+void testMarkerEditorState() {
+    ColorValue gold{};
+    assert(parseColorValue(1, &gold));
+
+    MarkerEditorState ed;
+    ed.reset(42, "Old Spot", 1, "", gold);
+    assert(ed.markerId == 42);
+    assert(ed.row == MarkerEditorRow::Name);
+    assert(ed.nameBuf.value == "Old Spot" && ed.nameBuf.selectAll);
+    assert(ed.iconId == 1);
+    assert(ed.filteredIcons.size() == size_t(iconCatalogCount()));
+
+    // Row 0 (Name): typing replaces preselected text, Turkish UTF-8 works.
+    assert(ed.handleKey(0, false, false, false, "Kasa \xC5\x9E") == TextEditAction::Changed);
+    assert(ed.nameBuf.value == "Kasa \xC5\x9E");
+
+    // Down moves to Row 1 (ColorPreset); Right advances Gold(1) -> Pink(2), Left x3 wraps to Black(11).
+    assert(ed.handleKey(0x28, false, false, false) == TextEditAction::None);
+    assert(ed.row == MarkerEditorRow::ColorPreset);
+    assert(ed.handleKey(0x27, false, false, false) == TextEditAction::Changed);
+    assert(!ed.color.isCustomRgb && ed.color.presetId == 2);
+    assert(ed.handleKey(0x25, false, false, false) == TextEditAction::Changed);
+    assert(ed.handleKey(0x25, false, false, false) == TextEditAction::Changed);
+    assert(ed.handleKey(0x25, false, false, false) == TextEditAction::Changed);
+    assert(!ed.color.isCustomRgb && ed.color.presetId == 11);  // Black
+
+    // Typing '#' on ColorPreset jumps directly to Row 2 (ColorHex).
+    assert(ed.handleKey(0, false, false, false, "#") == TextEditAction::Changed);
+    assert(ed.row == MarkerEditorRow::ColorHex);
+    assert(ed.handleKey(0, false, false, false, "ff00aa") == TextEditAction::Changed);
+    assert(ed.hexValid && ed.color.isCustomRgb && ed.color.customRgb == 0xFF00AAu);
+
+    // Tab moves to Row 3 (Icon); typing "79" jumps directly to icon #79 (La Polilla Negra).
+    assert(ed.handleKey(0x09, false, false, false) == TextEditAction::None);
+    assert(ed.row == MarkerEditorRow::Icon);
+    assert(ed.handleKey(0, false, false, false, "79") == TextEditAction::Changed);
+    assert(ed.iconId == 79);
+
+    // Clearing search and typing "cash" filters to Cash icon (#8).
+    assert(ed.handleKey(0x08, true, false, false) == TextEditAction::Changed);
+    assert(ed.iconSearchBuf.value.empty());
+    assert(ed.handleKey(0, false, false, false, "cash") == TextEditAction::Changed);
+    assert(ed.iconId == 8);
+
+    // Shift+Tab cycles backward to ColorHex, Esc cancels, Enter submits full MarkerEditResult.
+    assert(ed.handleKey(0x09, false, true, false) == TextEditAction::None);
+    assert(ed.row == MarkerEditorRow::ColorHex);
+    assert(ed.handleKey(0x1B, false, false, false) == TextEditAction::Cancel);
+    assert(ed.handleKey(0x0D, false, false, false) == TextEditAction::Submit);
+
+    const MarkerEditResult res = ed.buildResult();
+    assert(res.markerId == 42);
+    assert(res.label == "Kasa \xC5\x9E");
+    assert(res.iconId == 8);
+    assert(res.color.isCustomRgb && res.color.customRgb == 0xFF00AAu);
+    std::printf("[PASS] testMarkerEditorState\n");
+}
+
+void testBlipPreviewAndTtpfHash() {
+    // Verify MurmurHash3_x64_128 matches GTA VI 1.0.2.1's live TxdStore key for "blips".
+    assert(ttpf::name64("blips") == 0x6D1CC0F2D54799BBull);
+
+    // Every single catalog icon (0..94) renders a non-empty 64x64 anti-aliased silhouette,
+    // and Plane (#43) has solid wing + fuselage coverage with clean transparent corners.
+    for (int id = 0; id < iconCatalogCount(); ++id) {
+        const IconImage img = renderFallbackIcon64(id);
+        assert(img.width == 64 && img.height == 64 && img.bgra.size() == 64u * 64u);
+        int opaquePx = 0;
+        for (uint32_t px : img.bgra) {
+            if ((px >> 24) >= 128u) ++opaquePx;
+        }
+        assert(opaquePx > 120 && opaquePx < 3600);
+    }
+    const IconImage plane = renderFallbackIcon64(43);
+    // Corner must be transparent; center fuselage must be opaque.
+    assert((plane.bgra[0] >> 24) == 0u);
+    assert((plane.bgra[32 * 64 + 32] >> 24) == 255u);
+
+    // Tinting into white & black produces valid premultiplied BGRA pixels with contrasting halo.
+    std::vector<uint32_t> whiteOut, blackOut;
+    tintIconToBgra(plane, 0xF5F5F7u, &whiteOut);
+    tintIconToBgra(plane, 0x000000u, &blackOut);
+    assert(whiteOut.size() == 64u * 64u && blackOut.size() == 64u * 64u);
+    assert((whiteOut[32 * 64 + 32] & 0x00FFFFFFu) == 0x00F5F5F7u);
+    assert((blackOut[32 * 64 + 32] >> 24) == 255u);
+    assert((blackOut[32 * 64 + 32] & 0x00FFFFFFu) == 0x00000000u);
+
+    // Multi-colored real game emblems preserve their original RGB channels instead of flattening to tint.
+    IconImage colored;
+    colored.width = 8;
+    colored.height = 8;
+    colored.fromGameStore = true;
+    colored.bgra.assign(64u, 0xFF10C0F0u);
+    std::vector<uint32_t> coloredOut;
+    tintIconToBgra(colored, 0x000000u, &coloredOut);
+    assert(coloredOut[0] == 0xFF10C0F0u);
+
+    // SW_4KB_D deswizzle round-trips a 64x64 BC7 (16x16 blocks, 16B each = 4096B) buffer deterministically,
+    // and decodeLinearDxgi handles RGBA8 (DXGI 28) cleanly.
+    std::vector<uint8_t> swiz(4096u, 0u);
+    for (size_t i = 0; i < swiz.size(); ++i) swiz[i] = uint8_t(i & 0xFFu);
+    const auto lin = deswizzle4kbD(swiz.data(), swiz.size(), 64, 64, true, 16);
+    assert(lin.size() == 4096u);
+    std::vector<uint8_t> rgba(4 * 4 * 4, 0xFFu);
+    rgba[0] = 0xAA; rgba[1] = 0xBB; rgba[2] = 0xCC; rgba[3] = 0xFF;
+    std::vector<uint32_t> bgra;
+    assert(ttpf::decodeLinearDxgi(rgba.data(), rgba.size(), 4, 4, 28, &bgra));
+    assert(bgra[0] == 0xFFAABBCCu);
+
+    // Prefix-probe inflate (outConsumed == nullptr) stops cleanly at maxOut even on truncated streams.
+    // Stored zlib block holding "ABCDEFGH" (8 bytes), truncated after first 4 payload bytes -> maxOut=4 succeeds!
+    const uint8_t partialZlib[] = {0x78, 0x01, 0x01, 0x08, 0x00, 0xF7, 0xFF, 'A', 'B', 'C', 'D'};
+    std::vector<uint8_t> prefix;
+    assert(ttpf::inflateZlibStream(partialZlib, sizeof(partialZlib), &prefix, 4, nullptr, nullptr));
+    assert(prefix.size() == 4 && prefix[0] == 'A' && prefix[3] == 'D');
+
+    // Every catalog icon #1..94 has a real GTA VI internal blip_* name and hashes match joaat32.
+    for (int id = 1; id < iconCatalogCount(); ++id) {
+        const IconCatalogEntry* e = findIconById(id);
+        assert(e && e->gameName && e->gameName[0] != '\0');
+        assert(joaat32(e->gameName) == e->hash);
+    }
+    assert(findIconIdByToken("blip_location_bar_rusty_anchor") == 89);
+    assert(findIconIdByToken("blip_gang_pollilanegra") == 79);
+    std::printf("[PASS] testBlipPreviewAndTtpfHash\n");
+}
+
+}  // namespace
+
+int main() {
+    testJsonParserAndComments();
+    testKeyCombos();
+    testPathsAndSplitConfigsRoundTrip();
+    testCustomMarkersAndDynamicRange();
+    testTextEditBuffer();
+    testMarkerEditorState();
+    testBlipPreviewAndTtpfHash();
+    std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
+    return 0;
+}

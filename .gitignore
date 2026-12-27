@@ -1,0 +1,17 @@
+# Build artifacts and auto-downloaded ViceHook SDK cache
+build/
+dist/
+
+# Editor / OS clutter
+.vs/
+.vscode/
+*.user
+*.suo
+*.pdb
+*.obj
+*.exp
+*.lib
+*.asi
+*.zip
+Thumbs.db
+.DS_Store
