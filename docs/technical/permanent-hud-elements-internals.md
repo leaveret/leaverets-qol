@@ -8,7 +8,7 @@ When the player taps `Z` (`REVEAL_HUD`), `CHudRevealController` (`0x074F8AC8`) p
 
 ## The `g_HudVisibilityTree` Architecture
 
-GTA VI manages individual HUD element visibility through a tree rooted at **`g_HudVisibilityTree` (`base + 0x078AEED0`)**, where `[tree + 0x20 + slot * 8]` holds root `HudVisNode*` pointers (up to 125 slots, `0x7D`).
+GTA VI manages individual HUD element visibility through a tree rooted at **`g_HudVisibilityTree` (`base + 0x078AEED0`)**, where `[tree + 0x20 + slot * 8]` holds a 125-entry direct-lookup table of `HudVisNode*` pointers (`0..124`, `0x7D` slots; 98 populated in freeroam: `ROOT` `0` + 69 direct children + 28 depth-2 children across 8 container nodes).
 
 Each `HudVisNode` is `0x40` bytes:
 
@@ -50,7 +50,7 @@ Live runtime probing of the 21 `0x1E98871D`-bearing `HudVisNode`s mapped the fol
 | `31` | `68` | `0x4` | `vehicle_info` | Vehicle Name, Fuel, Engine Damage & Nitro |
 | `103` | `0` | `0x4` | `parachute` | Parachute Icon |
 
-Non-root parents (`3`, `38`, `59`, `68`) are invisible container nodes. When any child of one of those containers is selected, `computeHudOverrideTable` marks that container with `0x80 | 0x4` so the hook only unblocks the container while leaving unselected sibling elements at their stock hidden state. `ROOT` (`0`) is never modified.
+Non-root container parents (`3`, `4`, `38`, `40`, `42`, `59`, `68`, `78`) are invisible container nodes holding 28 depth-2 children (`3` -> odd currencies `5..21`, `4` -> paired even currencies `6..22`, `38` -> `1, 2`, `40` -> `41`, `42` -> `44`, `59` -> `60, 62, 63, 64`, `68` -> `31`, `78` -> `77`). When any child of one of those containers is selected (by key name or raw numeric ID), `computeHudOverrideTable` marks that container with `0x80 | 0x4` so the hook only unblocks the container while leaving unselected sibling elements at their stock hidden state. `ROOT` (`0`) is never modified.
 
 ## Lock-Free Per-Node Hook & Live Clock Refresh
 
@@ -59,5 +59,5 @@ Non-root parents (`3`, `38`, `59`, `68`) are invisible container nodes. When any
 1. Calls the original `0x04DDA0F0(node, ctx)`.
 2. Looks up `g_hudOverrideTable[node->componentId]` in O(1) with zero locks or allocations and writes `[node + 0x04]` when active.
 3. Periodically (~250 ms) checks `CHudContextManager` (`0x0A02D008`) for HUD hide contexts (`0x85FE15E5` / `0xE3EEEB5E`) plus Pause Map / Marker Editor state so forced elements auto-hide cleanly in cutscenes and menus.
-4. Whenever `116` (`minimap_clock`) is selected and active, calls **`UpdateRevealClock` (`0x023B1790`)** on **`g_ClockDataModel` (`base + 0x074F8B18`)** so the reveal clock snapshot at `+0xA0` ticks live every in-game minute.
+4. Whenever `116` (`minimap_clock`) or `76` (`corner_clock`) is selected and active, calls **`UpdateRevealClock` (`0x023B1790`)** on `*(void**)(base + 0x074F8B18)` (`g_ClockDataModel`) so the reveal clock snapshot at `*(void**)(base + 0x074F8B18) + 0xA0` ticks live every in-game minute.
 5. When `permanent_hud_elements` is `false` at startup, zero hooks or patches are installed.

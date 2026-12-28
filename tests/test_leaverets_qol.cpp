@@ -914,6 +914,18 @@ void testPermanentHudElementsConfigAndCatalog() {
     assert(tbl[5] == 0x4u && tbl[3] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
     assert(tbl[7] == 0 && tbl[9] == 0 && tbl[0] == 0);
 
+    // - Raw numeric IDs inside non-catalog container children (64->59, 11->3, 6->4, 41->40, 44->42, 77->78)
+    //   also unblock their verified container parent automatically.
+    computeHudOverrideTable({64, 11, 6, 41, 44, 77}, &tbl, &hasClk);
+    assert(!hasClk);
+    assert(tbl[64] == 0x4u && tbl[59] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[11] == 0x4u && tbl[3] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[6] == 0x4u && tbl[4] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[41] == 0x4u && tbl[40] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[44] == 0x4u && tbl[42] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[77] == 0x4u && tbl[78] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[0] == 0);
+
     // Signature and rel32 call encoder checks (positive & negative).
     assert(matchesHudVisEvalSignature(kHudVisEvalSignature.data(), kHudVisEvalSignature.size()));
     assert(matchesUpdateRevealClockSignature(kUpdateRevealClockSignature.data(),

@@ -37,7 +37,7 @@ Using a single `K` key for both "add" and "remove selected" (and `Ctrl+K` for "e
 
 ## 5. Custom Minimap/HUD Culling (`minimap_range_meters`)
 
-`BLIP_MODIFIER_PAUSE_MAP_ONLY` (`0x1E8D95CF`) cleanly hides a blip from the minimap/HUD while keeping it visible on the Pause Map.
+`BLIP_MODIFIER_PAUSE_MAP_ONLY` (`0xB170E8AF`) cleanly hides a blip from the minimap/HUD while keeping it visible on the Pause Map.
 - `-1`: leave native `player_marker` culling untouched (or apply `native_range` modifier).
-- `0`: permanently apply `0x1E8D95CF` (Pause Map only).
-- `> 0`: poll player distance every 250 ms and toggle `0x1E8D95CF` on/off when crossing the configured radius.
+- `0`: permanently apply `0xB170E8AF` (Pause Map only).
+- `> 0`: poll player distance every 250 ms and toggle `0xB170E8AF` on/off when crossing the configured radius.

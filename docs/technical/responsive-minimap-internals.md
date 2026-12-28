@@ -9,8 +9,8 @@ Tracing from `UNLOCK_MINIMAP_ANGLE` (`0xE8643D5FAC8C2171` -> `0x044D24F0` -> `CM
 1. **Raw target heading & spring update (`0x00A81FA0`, called per frame from `0x00A8121A` on singleton `0x08012970`)**:
    - `0x02135C90` computes the raw target minimap heading (in radians) into `[rsi + 0x8C]` from the rendered camera frame (`0x05073C10`, `atan2(-fwd.x, fwd.y)` with zenith fallback), or from an active scripted/special camera override slot, plus a `snapInstant` flag.
    - `0x00A822CB..0x00A82310` loads tuning parameters from camera metadata (`rax = [rsi + 0x18]`):
-     - `[rax + 0x88]`: `springConstant` ($k = \omega_0^2$, forced to `0.0f` when `forceSnap` or `snapInstant` is set).
-     - `[rax + 0x8C]`: `dampingRatio` ($\zeta$).
+     - `[rax + 0x88]`: `springConstant` ($k = \omega_0^2$, live stock value `100.0`, forced to `0.0f` when `forceSnap` or `snapInstant` is set).
+     - `[rax + 0x8C]`: `dampingRatio` ($\zeta$, live stock value `1.0`).
    - `0x00A82304` calls `camDampedSpring::Update` (`0x0548EE10`):
      ```text
      float camDampedSpring::Update(
@@ -46,7 +46,7 @@ All 22 bytes are verified before patching. A 14-byte `jmp qword ptr [rip+0]` rel
 For `responsiveness` $r \in [0, 1]$:
 
 - `r == 0.0` or stock $k \le 10^{-6}$: pass `(k, zeta)` through unchanged.
-- `r >= 0.9999`: pass `k = 0.0f` to trigger RAGE's native instant snap path while keeping spring state clean if lowered later via hot-reload.
+- `r >= 0.9999`: pass `k = 0.0f` to trigger RAGE's native instant snap path on the spring output (giving 1:1 camera heading lock whenever downstream North-Up and `LOCK_MINIMAP_ANGLE` overrides are inactive, while keeping spring state clean if lowered later via hot-reload).
 - `0 < r < 1`:
   - $k_{\text{eff}} = \min(k_{\text{stock}} \cdot 100^r,\; 10^6)$ (scales natural angular frequency $\omega_0$ smoothly by $10^r$; default `0.75` is ~5.62x faster).
   - $\zeta_{\text{eff}} = \zeta_{\text{stock}} + r \cdot (1.0 - \zeta_{\text{stock}})$, converging smoothly toward critical damping ($\zeta = 1.0$) so higher responsiveness neither rings nor drags an overdamped tail.

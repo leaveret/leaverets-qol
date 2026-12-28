@@ -164,6 +164,27 @@ bool writeHudElementsCatalogFile(const std::string& path) {
     return writeFileText(path, formatHudElementsCatalogText());
 }
 
+int32_t hudContainerParentForId(int32_t id) {
+    // Verified 1.0.2.1 non-root container hierarchy in g_HudVisibilityTree (0x078AEED0):
+    //   3  -> odd currency readouts (5, 7, 9, 11, 13, 15, 17, 19, 21)
+    //   4  -> paired even currency slots (6, 8, 10, 12, 14, 16, 18, 20, 22)
+    //   38 -> weapon & ammo (1, 2)
+    //   40 -> 41
+    //   42 -> 44
+    //   59 -> player meters (60, 62, 63, 64)
+    //   68 -> vehicle readout (31)
+    //   78 -> 77
+    if (id == 1 || id == 2) return 38;
+    if (id >= 5 && id <= 21 && (id & 1) != 0) return 3;
+    if (id >= 6 && id <= 22 && (id & 1) == 0) return 4;
+    if (id == 31) return 68;
+    if (id == 41) return 40;
+    if (id == 44) return 42;
+    if (id == 60 || id == 62 || id == 63 || id == 64) return 59;
+    if (id == 77) return 78;
+    return 0;
+}
+
 void computeHudOverrideTable(const std::vector<int32_t>& elementIds,
                              std::array<uint8_t, kHudCompCount>* outTable,
                              bool* outIncludesClock) {
@@ -175,15 +196,14 @@ void computeHudOverrideTable(const std::vector<int32_t>& elementIds,
         if (!outTable) continue;
 
         uint8_t targetState = 0x4u;
-        int32_t parentId = 0;
+        int32_t parentId = hudContainerParentForId(id);
         if (const HudElementCatalogEntry* e = findHudElementById(id)) {
             targetState = e->targetState;
-            parentId = e->parentId;
+            if (e->parentId > 0) parentId = e->parentId;
         }
         (*outTable)[size_t(id)] = targetState;
-        // Unblock non-root container parents (e.g. 59 for health/stamina/focus, 3 for cash,
-        // 38 for weapon/ammo, 68 for vehicle_info) only when hidden, without overriding
-        // an explicit direct rule on that same ID. Never touch ROOT (0).
+        // Unblock non-root container parents (3, 4, 38, 40, 42, 59, 68, 78) only when hidden,
+        // without overriding an explicit direct rule on that same ID. Never touch ROOT (0).
         if (parentId > 0 && parentId < kHudCompCount && (*outTable)[size_t(parentId)] == 0) {
             (*outTable)[size_t(parentId)] = uint8_t(kHudRuleParentUnblockFlag | 0x4u);
         }
