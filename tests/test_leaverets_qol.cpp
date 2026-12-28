@@ -8,6 +8,7 @@
 #include "keys.h"
 #include "map_zoom.h"
 #include "marker_store.h"
+#include "permanent_hud.h"
 #include "responsive_minimap.h"
 #include "text_input.h"
 #include "ttpf.h"
@@ -741,6 +742,7 @@ void testUpdateCheckerAndSemVer() {
     assert(oldMc.features.unlimitedMapZoom == false);
     assert(oldMc.features.backgroundEco == true);
     assert(oldMc.features.responsiveMinimap == true);
+    assert(oldMc.features.permanentHudElements == true);
 
     // Commented serializers for all 3 feature configs round-trip cleanly with missingKeys=false.
     MapMarkersConfig mmc;
@@ -844,6 +846,100 @@ void testResponsiveMinimapConfigAndMath() {
     std::printf("[PASS] testResponsiveMinimapConfigAndMath\n");
 }
 
+void testPermanentHudElementsConfigAndCatalog() {
+    const ModPaths paths = ModPaths::fromBaseDir("C:\\Game\\plugins\\", '\\');
+    assert(paths.permanentHudConfigPath == "C:\\Game\\plugins\\LeaveretsQoL\\permanent_hud_elements\\config.json");
+    assert(paths.permanentHudCatalogPath == "C:\\Game\\plugins\\LeaveretsQoL\\permanent_hud_elements\\elements.txt");
+
+    MainConfig mc;
+    assert(mc.features.permanentHudElements == true);
+    mc.features.permanentHudElements = false;
+    const std::string ser = mc.serialize();
+    assert(ser.find("\"permanent_hud_elements\": false") != std::string::npos);
+    MainConfig mc2;
+    bool miss = true;
+    assert(mc2.deserialize(ser, nullptr, &miss) && !miss);
+    assert(mc2.features.permanentHudElements == false);
+
+    // Catalog integrity & elements.txt formatting.
+    assert(hudElementCatalogCount() == 17);
+    assert(findHudElementById(116) && std::string(findHudElementById(116)->key) == "minimap_clock");
+    assert(findHudElementById(76) && std::string(findHudElementById(76)->key) == "corner_clock");
+    assert(findHudElementById(69) && std::string(findHudElementById(69)->key) == "character_profile");
+    assert(findHudElementByKey("clock") && findHudElementByKey("clock")->id == 116);
+    assert(findHudElementByKey("Health") && findHudElementByKey("Health")->id == 62);
+    const std::string catTxt = formatHudElementsCatalogText();
+    assert(catTxt.find("minimap_clock") != std::string::npos);
+    assert(catTxt.find("corner_clock") != std::string::npos);
+    assert(catTxt.find("character_profile") != std::string::npos);
+    assert(catTxt.find("vehicle_info") != std::string::npos);
+
+    // PermanentHudConfig default is ["minimap_clock"] and round-trips with comments cleanly.
+    PermanentHudConfig def{};
+    assert(def.elementIds.size() == 1 && def.elementIds[0] == 116);
+    const std::string defSer = def.serialize();
+    assert(defSer.find("//") != std::string::npos);
+    assert(defSer.find("\"minimap_clock\"") != std::string::npos);
+    PermanentHudConfig rt{};
+    bool phMiss = true;
+    assert(rt.deserialize(defSer, nullptr, &phMiss) && !phMiss);
+    assert(rt.elementIds.size() == 1 && rt.elementIds[0] == 116);
+
+    // Accepts mixed names, aliases, numeric IDs, raw experimental IDs, deduplicates, and warns on junk.
+    PermanentHudConfig mixed{};
+    std::string warn;
+    bool bareMiss = false;
+    assert(mixed.deserialize(R"({"elements": ["minimap_clock", 62, "health", "pocket_cash", "41", 999, "nope"]})",
+                             &warn, &bareMiss));
+    assert(bareMiss);
+    assert(!warn.empty());
+    assert(mixed.elementIds.size() == 4);
+    assert(mixed.elementIds[0] == 116 && mixed.elementIds[1] == 62 &&
+           mixed.elementIds[2] == 5 && mixed.elementIds[3] == 41);
+
+    // Override table computation:
+    // - [116] only enables 116=0x1 and never touches ROOT (0).
+    std::array<uint8_t, kHudCompCount> tbl{};
+    bool hasClk = false;
+    computeHudOverrideTable({116}, &tbl, &hasClk);
+    assert(hasClk && tbl[116] == 0x1u && tbl[0] == 0 && tbl[34] == 0 && tbl[59] == 0);
+
+    // - [62, 5] enables 62=0x4 & 5=0x4 and marks parent containers 59 & 3 with unblock flag (0x84),
+    //   leaving unselected siblings (63, 60, 7, 9) untouched at 0.
+    computeHudOverrideTable({62, 5}, &tbl, &hasClk);
+    assert(!hasClk);
+    assert(tbl[62] == 0x4u && tbl[59] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[63] == 0 && tbl[60] == 0);
+    assert(tbl[5] == 0x4u && tbl[3] == uint8_t(kHudRuleParentUnblockFlag | 0x4u));
+    assert(tbl[7] == 0 && tbl[9] == 0 && tbl[0] == 0);
+
+    // Signature and rel32 call encoder checks (positive & negative).
+    assert(matchesHudVisEvalSignature(kHudVisEvalSignature.data(), kHudVisEvalSignature.size()));
+    assert(matchesUpdateRevealClockSignature(kUpdateRevealClockSignature.data(),
+                                             kUpdateRevealClockSignature.size()));
+    uint8_t bad[26] = {};
+    assert(!matchesHudVisEvalSignature(bad, sizeof bad));
+    assert(!matchesHudVisEvalSignature(kHudVisEvalSignature.data(), 10));
+    assert(!matchesUpdateRevealClockSignature(bad, sizeof bad));
+
+    uint8_t call5[5] = {};
+    assert(encodeRel32Call5(call5, 0x14008EE95ull, 0x144DDA0F0ull));
+    assert(std::memcmp(call5, kHudVisEvalOrigCall.data(), 5) == 0);
+
+    // Sorted HUD context table binary search checks.
+    const HudCtxTableEntry table[] = {
+        {0x10000000u, 1u},
+        {kHudCtxHideAllHash, 0u},
+        {kHudCtxHideMinimapHash, 1u},
+        {0xF0000000u, 0u},
+    };
+    assert(!isHudCtxActiveInSortedTable(table, 4, kHudCtxHideAllHash));
+    assert(isHudCtxActiveInSortedTable(table, 4, kHudCtxHideMinimapHash));
+    assert(!isHudCtxActiveInSortedTable(table, 4, 0x22222222u));
+    assert(!isHudCtxActiveInSortedTable(nullptr, 0, kHudCtxHideAllHash));
+    std::printf("[PASS] testPermanentHudElementsConfigAndCatalog\n");
+}
+
 }  // namespace
 
 int main() {
@@ -857,6 +953,7 @@ int main() {
     testBackgroundEcoConfigAndPacing();
     testUpdateCheckerAndSemVer();
     testResponsiveMinimapConfigAndMath();
+    testPermanentHudElementsConfigAndCatalog();
     std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
     return 0;
 }

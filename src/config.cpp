@@ -61,6 +61,7 @@ JsonValue MainConfig::toJson() const {
     feat.set("above_normal_priority", JsonValue::makeBool(features.aboveNormalPriority));
     feat.set("background_eco", JsonValue::makeBool(features.backgroundEco));
     feat.set("responsive_minimap", JsonValue::makeBool(features.responsiveMinimap));
+    feat.set("permanent_hud_elements", JsonValue::makeBool(features.permanentHudElements));
     root.set("features", std::move(feat));
     return root;
 }
@@ -97,12 +98,14 @@ bool MainConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMis
         checkKey(feat, "above_normal_priority");
         checkKey(feat, "background_eco");
         checkKey(feat, "responsive_minimap");
+        checkKey(feat, "permanent_hud_elements");
         features.customMarkers = feat->getBool("custom_markers", features.customMarkers);
         features.unlimitedMapZoom = feat->getBool("unlimited_map_zoom", features.unlimitedMapZoom);
         features.default2DMap = feat->getBool("default_2d_map", features.default2DMap);
         features.aboveNormalPriority = feat->getBool("above_normal_priority", features.aboveNormalPriority);
         features.backgroundEco = feat->getBool("background_eco", features.backgroundEco);
         features.responsiveMinimap = feat->getBool("responsive_minimap", features.responsiveMinimap);
+        features.permanentHudElements = feat->getBool("permanent_hud_elements", features.permanentHudElements);
     } else {
         missing = true;
     }
@@ -137,7 +140,9 @@ std::string MainConfig::serialize() const {
         << "    // Cut FPS/CPU load and mute/dim audio in memory while Alt-Tabbed out (live toggleable).\n"
         << "    \"background_eco\": " << b(features.backgroundEco) << ",\n"
         << "    // Speed up minimap rotation to match camera turns (configurable 0.0 stock to 1.0 instant).\n"
-        << "    \"responsive_minimap\": " << b(features.responsiveMinimap) << "\n"
+        << "    \"responsive_minimap\": " << b(features.responsiveMinimap) << ",\n"
+        << "    // Keep chosen native HUD elements permanently visible (default: minimap_clock; see permanent_hud_elements\\elements.txt).\n"
+        << "    \"permanent_hud_elements\": " << b(features.permanentHudElements) << "\n"
         << "  }\n"
         << "}\n";
     return out.str();
@@ -464,6 +469,9 @@ ModPaths ModPaths::fromBaseDir(const std::string& baseDir, char sep) {
     p.bgEcoConfigPath = p.bgEcoDir + "config.json";
     p.responsiveMinimapDir = p.rootDir + "responsive_minimap" + sep;
     p.responsiveMinimapConfigPath = p.responsiveMinimapDir + "config.json";
+    p.permanentHudDir = p.rootDir + "permanent_hud_elements" + sep;
+    p.permanentHudConfigPath = p.permanentHudDir + "config.json";
+    p.permanentHudCatalogPath = p.permanentHudDir + "elements.txt";
     return p;
 }
 

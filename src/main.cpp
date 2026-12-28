@@ -9,6 +9,8 @@
 //   LeaveretsQoL\unlimited_map_zoom\config.json      (Unlimited Map Zoom In/Out settings)
 //   LeaveretsQoL\background_eco\config.json          (Alt-Tab Background Eco Mode settings)
 //   LeaveretsQoL\responsive_minimap\config.json      (Responsive Minimap Rotation settings)
+//   LeaveretsQoL\permanent_hud_elements\config.json  (Permanent HUD Elements selection)
+//   LeaveretsQoL\permanent_hud_elements\elements.txt (supported HUD element IDs & keys)
 #define NOMINMAX
 #include <windows.h>
 
@@ -22,6 +24,7 @@
 #include "keys.h"
 #include "map_zoom.h"
 #include "marker_store.h"
+#include "permanent_hud.h"
 #include "responsive_minimap.h"
 #include "text_input.h"
 #include "update_checker.h"
@@ -174,11 +177,13 @@ lqol::MapMarkersConfig g_markersCfg;
 lqol::MapZoomConfig g_mapZoomCfg;
 lqol::BackgroundEcoConfig g_bgEcoCfg;
 lqol::ResponsiveMinimapConfig g_respMinimapCfg;
+lqol::PermanentHudConfig g_permHudCfg;
 lqol::ModPaths g_paths;
 std::string g_markersDataPath;
 lqol::MarkerManager g_markers;
 lqol::MapZoomPatcher g_mapZoom;
 lqol::ResponsiveMinimapPatcher g_respMinimap;
+lqol::PermanentHudController g_permHud;
 lqol::BackgroundEcoController g_bgEco;
 lqol::UpdateChecker g_updateChecker;
 lqol::TextInputOverlay g_textInput;
@@ -194,12 +199,14 @@ uint64_t g_lastMarkersDataWriteTime = 0;
 uint64_t g_lastMapZoomCfgWriteTime = 0;
 uint64_t g_lastBgEcoCfgWriteTime = 0;
 uint64_t g_lastRespMinimapCfgWriteTime = 0;
+uint64_t g_lastPermHudCfgWriteTime = 0;
 
 std::atomic<bool> g_bootRecorded{false};
 std::atomic<bool> g_bootCustomMarkers{false};
 std::atomic<bool> g_bootUnlimitedMapZoom{false};
 std::atomic<bool> g_bootDefault2DMap{false};
 std::atomic<bool> g_bootResponsiveMinimap{false};
+std::atomic<bool> g_bootPermanentHudElements{false};
 
 std::atomic<bool> g_wantPinOrRemove{false};
 std::atomic<bool> g_wantCycleColor{false};
@@ -250,6 +257,7 @@ void syncWorldPause(bool editorWantsPause, bool ecoWantsPause) {
 
 void onPluginUnloadScriptThread() {
     syncWorldPause(false, false);
+    g_permHud.uninstall();
     g_bgEco.shutdown(true);
     g_textInput.shutdown();
 }
@@ -929,22 +937,28 @@ void loadOrCreateMainConfig(bool isReload) {
         lqol::BackgroundEcoConfig ecoSnap{};
         lqol::MapZoomLimits zlim{};
         lqol::ResponsiveMinimapConfig rmSnap{};
+        lqol::PermanentHudConfig phSnap{};
         bool zEn = false;
         bool rmEn = false;
+        bool phEn = false;
         {
             std::lock_guard<std::mutex> lock(g_cfgMutex);
             zEn = (!bootRec || g_bootUnlimitedMapZoom.load(std::memory_order_acquire)) &&
                   g_mainCfg.features.unlimitedMapZoom;
             rmEn = (!bootRec || g_bootResponsiveMinimap.load(std::memory_order_acquire)) &&
                    g_mainCfg.features.responsiveMinimap;
+            phEn = (!bootRec || g_bootPermanentHudElements.load(std::memory_order_acquire)) &&
+                   g_mainCfg.features.permanentHudElements;
             zlim = g_mapZoomCfg.toLimits();
             rmSnap = g_respMinimapCfg;
+            phSnap = g_permHudCfg;
             ecoSnap = g_bgEcoCfg;
         }
         g_bgEco.configure(next.features.backgroundEco, ecoSnap);
         applyProcessPriority(next.features.aboveNormalPriority);
         g_mapZoom.applySettings(zEn, zlim);
         g_respMinimap.applySettings(rmEn, rmSnap);
+        g_permHud.applySettings(phEn, phSnap);
 
         std::string needRestart;
         auto addNeed = [&](const char* name) {
@@ -963,6 +977,9 @@ void loadOrCreateMainConfig(bool isReload) {
             }
             if (!g_bootResponsiveMinimap.load(std::memory_order_acquire) && next.features.responsiveMinimap) {
                 addNeed("responsive_minimap");
+            }
+            if (!g_bootPermanentHudElements.load(std::memory_order_acquire) && next.features.permanentHudElements) {
+                addNeed("permanent_hud_elements");
             }
         }
         if (!needRestart.empty()) {
@@ -1089,6 +1106,50 @@ void loadOrCreateResponsiveMinimapConfig(bool isReload) {
     if (isReload) {
         logMsg("Reloaded LeaveretsQoL\\responsive_minimap\\config.json");
         toast("leaveret's QoL: Responsive Minimap config reloaded");
+    }
+}
+
+void loadOrCreatePermanentHudConfig(bool isReload) {
+    ensureDirExists(g_paths.rootDir);
+    ensureDirExists(g_paths.permanentHudDir);
+    lqol::PermanentHudConfig next{};
+    std::string err;
+    bool missingKeys = false;
+    if (next.loadFromFile(g_paths.permanentHudConfigPath, &err, &missingKeys)) {
+        if (!err.empty()) logMsg("permanent_hud_elements config warning: " + err);
+        if (missingKeys && next.saveToFile(g_paths.permanentHudConfigPath)) {
+            logMsg("Added new default option(s) to " + g_paths.permanentHudConfigPath);
+        }
+    } else {
+        if (isReload) {
+            logMsg("permanent_hud_elements config reload failed (" + err + "), keeping previous");
+            toast("leaveret's QoL: permanent_hud_elements\\config.json parse error");
+            return;
+        }
+        if (next.saveToFile(g_paths.permanentHudConfigPath)) {
+            logMsg("Created default permanent HUD config at " + g_paths.permanentHudConfigPath);
+        } else {
+            logMsg("Could not write default permanent HUD config at " + g_paths.permanentHudConfigPath);
+        }
+    }
+    if (!isReload) {
+        if (lqol::writeHudElementsCatalogFile(g_paths.permanentHudCatalogPath)) {
+            logMsg("Wrote supported HUD elements catalog to " + g_paths.permanentHudCatalogPath);
+        }
+    }
+    g_lastPermHudCfgWriteTime = fileWriteTime(g_paths.permanentHudConfigPath);
+    const bool bootRec = g_bootRecorded.load(std::memory_order_acquire);
+    bool phEn = false;
+    {
+        std::lock_guard<std::mutex> lock(g_cfgMutex);
+        g_permHudCfg = next;
+        phEn = (!bootRec || g_bootPermanentHudElements.load(std::memory_order_acquire)) &&
+               g_mainCfg.features.permanentHudElements;
+    }
+    g_permHud.applySettings(phEn, next);
+    if (isReload) {
+        logMsg("Reloaded LeaveretsQoL\\permanent_hud_elements\\config.json");
+        toast("leaveret's QoL: Permanent HUD Elements config reloaded");
     }
 }
 
@@ -1237,22 +1298,26 @@ void scriptMain() {
     bool bootUnlimitedZoom = false;
     bool bootDefault2D = false;
     bool bootResponsiveMinimap = false;
+    bool bootPermanentHudElements = false;
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         bootCustomMarkers = g_mainCfg.features.customMarkers;
         bootUnlimitedZoom = g_mainCfg.features.unlimitedMapZoom;
         bootDefault2D = g_mainCfg.features.default2DMap;
         bootResponsiveMinimap = g_mainCfg.features.responsiveMinimap;
+        bootPermanentHudElements = g_mainCfg.features.permanentHudElements;
     }
     g_bootCustomMarkers.store(bootCustomMarkers, std::memory_order_release);
     g_bootUnlimitedMapZoom.store(bootUnlimitedZoom, std::memory_order_release);
     g_bootDefault2DMap.store(bootDefault2D, std::memory_order_release);
     g_bootResponsiveMinimap.store(bootResponsiveMinimap, std::memory_order_release);
+    g_bootPermanentHudElements.store(bootPermanentHudElements, std::memory_order_release);
     g_bootRecorded.store(true, std::memory_order_release);
 
     loadOrCreateMarkersConfig(false);
     loadOrCreateMapZoomConfig(false);
     loadOrCreateResponsiveMinimapConfig(false);
+    loadOrCreatePermanentHudConfig(false);
     g_bgEco.setCallbacks(&logMsg, &onBackgroundEcoStateChanged);
     loadOrCreateBgEcoConfig(false);
     g_toasts.init();
@@ -1317,6 +1382,17 @@ void scriptMain() {
         logMsg("Responsive Minimap: disabled at startup (zero hooks/patches installed)");
     }
 
+    if (bootPermanentHudElements) {
+        std::string phStatus;
+        if (g_permHud.install(gameBase, &phStatus)) {
+            logMsg("Permanent HUD Elements: " + phStatus);
+        } else {
+            logMsg("Permanent HUD Elements inactive: " + phStatus);
+        }
+    } else {
+        logMsg("Permanent HUD Elements: disabled at startup (zero hooks/patches installed)");
+    }
+
     uint64_t nextSyncMs = 0;
     uint64_t nextVisCheckMs = 0;
     uint64_t nextConfigCheckMs = GetTickCount64() + 1500;
@@ -1327,6 +1403,7 @@ void scriptMain() {
     for (;;) {
         if (g_shuttingDown.load(std::memory_order_acquire)) {
             syncWorldPause(false, false);
+            g_permHud.uninstall();
             g_updateChecker.shutdown();
             g_toasts.clear();
             g_bgEco.shutdown(true);
@@ -1363,6 +1440,10 @@ void scriptMain() {
         if (g_respMinimap.takeSpringSeenLog(&rmSeenMsg)) {
             logMsg(rmSeenMsg);
         }
+        std::string phSeenMsg;
+        if (g_permHud.takeFirstSeenLog(&phSeenMsg)) {
+            logMsg(phSeenMsg);
+        }
 
         lqol::MainConfig mainSnap;
         lqol::MapMarkersConfig markersSnap;
@@ -1374,11 +1455,14 @@ void scriptMain() {
         mainSnap.features.customMarkers = bootCustomMarkers && mainSnap.features.customMarkers;
         mainSnap.features.unlimitedMapZoom = bootUnlimitedZoom && mainSnap.features.unlimitedMapZoom;
         mainSnap.features.default2DMap = bootDefault2D && mainSnap.features.default2DMap;
+        mainSnap.features.permanentHudElements = bootPermanentHudElements && mainSnap.features.permanentHudElements;
 
         if (!announcedLoad && backend.isWorldReady()) {
             announcedLoad = true;
             applyProcessPriority(mainSnap.features.aboveNormalPriority);
             g_mapZoom.syncDefault2DFlag();
+            g_permHud.sync(mainSnap.features.permanentHudElements,
+                           !g_textInput.isActive() && !g_mapZoom.isPauseMapRecentlyActive(400));
             const int restored = g_markers.syncBlips(backend, mainSnap.features.customMarkers, markersSnap);
             char logBuf[128];
             std::snprintf(logBuf, sizeof logBuf, "leaveret's QoL v%s loaded (%d markers active)",
@@ -1500,6 +1584,10 @@ void scriptMain() {
         if (nowMs >= nextVisCheckMs) {
             nextVisCheckMs = nowMs + 250;
             g_markers.updateMinimapVisibility(backend, mainSnap.features.customMarkers, markersSnap);
+            if (announcedLoad) {
+                g_permHud.sync(mainSnap.features.permanentHudElements,
+                               !g_textInput.isActive() && !g_mapZoom.isPauseMapRecentlyActive(400));
+            }
         }
 
         if (nowMs >= nextSyncMs) {
@@ -1534,6 +1622,10 @@ void scriptMain() {
             const uint64_t rwt = fileWriteTime(g_paths.responsiveMinimapConfigPath);
             if (rwt != 0 && rwt != g_lastRespMinimapCfgWriteTime) {
                 loadOrCreateResponsiveMinimapConfig(true);
+            }
+            const uint64_t pwt = fileWriteTime(g_paths.permanentHudConfigPath);
+            if (pwt != 0 && pwt != g_lastPermHudCfgWriteTime) {
+                loadOrCreatePermanentHudConfig(true);
             }
             const uint64_t dwt = fileWriteTime(g_markersDataPath);
             if (dwt != 0 && dwt != g_lastMarkersDataWriteTime) {
@@ -1576,6 +1668,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
         keyboardHandlerRegister(onKeyboard);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_shuttingDown.store(true, std::memory_order_release);
+        g_permHud.uninstall();
         g_updateChecker.shutdown();
         g_bgEco.shutdown(false);
         applyProcessPriority(false, true);

@@ -4,6 +4,7 @@
 #include "json.h"
 #include "keys.h"
 #include "map_zoom.h"
+#include "permanent_hud.h"
 #include "responsive_minimap.h"
 
 #include <string>
@@ -23,6 +24,7 @@ struct FeatureToggles {
     bool aboveNormalPriority = true;
     bool backgroundEco = true;
     bool responsiveMinimap = true;
+    bool permanentHudElements = true;
 };
 
 // Main mod configuration: <plugins>/LeaveretsQoL/LeaveretsQoL.json
@@ -109,6 +111,9 @@ struct ModPaths {
     std::string bgEcoConfigPath;      // <baseDir>LeaveretsQoL/background_eco/config.json
     std::string responsiveMinimapDir;        // <baseDir>LeaveretsQoL/responsive_minimap/
     std::string responsiveMinimapConfigPath; // <baseDir>LeaveretsQoL/responsive_minimap/config.json
+    std::string permanentHudDir;             // <baseDir>LeaveretsQoL/permanent_hud_elements/
+    std::string permanentHudConfigPath;      // <baseDir>LeaveretsQoL/permanent_hud_elements/config.json
+    std::string permanentHudCatalogPath;     // <baseDir>LeaveretsQoL/permanent_hud_elements/elements.txt
 
     static ModPaths fromBaseDir(const std::string& baseDir, char sep = '\\');
     std::string resolveMarkersDataPath(const std::string& dataFile, char sep = '\\') const;

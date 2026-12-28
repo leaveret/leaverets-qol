@@ -3,7 +3,7 @@
 
 namespace lqol {
 
-constexpr const char* kModVersion = "2.5.0";
+constexpr const char* kModVersion = "2.6.0";
 
 struct SemVer {
     int major = 0;

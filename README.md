@@ -12,6 +12,7 @@ Every feature can be toggled independently in `LeaveretsQoL.json`. Anything disa
 - **[Above Normal Process Priority](docs/process-priority.md)**: Automatically bumps the running game/host process to `Above Normal` CPU priority (works with `vodka.exe`, `larp.exe`, or any other launcher) without ever downgrading `High` or `Realtime`.
 - **[Alt-Tab Background Eco Mode](docs/background-eco.md)**: Immediately cuts GPU/CPU load and mutes (or dims) game audio when you Alt-Tab out, with non-stacking FPS pacing (`5 FPS` default), Windows EcoQoS, and optional world auto-pause. Restores instantly when you return.
 - **[Responsive Minimap Rotation](docs/responsive-minimap.md)**: Tightens GTA VI's sluggish minimap rotation so it tracks your camera smoothly and snappily on foot and in vehicles (configurable from `0.0` stock to `1.0` instant lock, default `0.75`), while preserving North-Up and script-locked angles.
+- **[Permanent HUD Elements](docs/permanent-hud-elements.md)**: Keep any chosen native HUD elements permanently visible during gameplay (`minimap_clock` by default, plus optional `compass`, `health`, `stamina`, `focus`, cash, weapon/ammo, `vehicle_info`, `minimap`, and more in `elements.txt`; also worth trying: `76` for a standalone bottom-right clock even when the rest of the HUD is hidden, `69` for relationship & criminal profile, or any raw ID in `1..124`), with zero custom overlay, live hot-reload, Dynamic Minimap respect, and automatic hiding in cutscenes and menus.
 
 ## Quick Install
 
@@ -44,6 +45,7 @@ Reverse-engineering notes, verified GTA VI `1.0.2.1` RVAs/offsets, `blips.ztd` t
 - [Decoding Real Blip Icons from `textures.rpf` (`blips.ztd`)](docs/technical/blips-ztd-preview.md)
 - [Input Capture, Overlay Modal & Safe World Pause](docs/technical/input-and-overlay.md)
 - [Responsive Minimap Rotation Internals](docs/technical/responsive-minimap-internals.md)
+- [Permanent HUD Elements Internals](docs/technical/permanent-hud-elements-internals.md)
 
 See [TODO.md](TODO.md) for upcoming QoL features.
 
