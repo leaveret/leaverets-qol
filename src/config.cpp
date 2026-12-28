@@ -51,6 +51,7 @@ JsonValue MainConfig::toJson() const {
     JsonValue gen = JsonValue::makeObject();
     gen.set("notifications", JsonValue::makeBool(general.notifications));
     gen.set("hot_reload_config", JsonValue::makeBool(general.hotReloadConfig));
+    gen.set("check_for_updates", JsonValue::makeBool(general.checkForUpdates));
     root.set("general", std::move(gen));
 
     JsonValue feat = JsonValue::makeObject();
@@ -63,38 +64,94 @@ JsonValue MainConfig::toJson() const {
     return root;
 }
 
-bool MainConfig::fromJson(const JsonValue& root, std::string* warn) {
+bool MainConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMissingKeys) {
+    if (outMissingKeys) *outMissingKeys = false;
     if (!root.isObject()) {
         if (warn) *warn = "main config root is not a JSON object";
         return false;
     }
 
-    if (const JsonValue* gen = root.find("general"); gen && gen->isObject()) {
+    bool missing = false;
+    auto checkKey = [&](const JsonValue* obj, const char* key) {
+        if (!obj || !obj->isObject() || !obj->find(key)) missing = true;
+    };
+
+    const JsonValue* gen = root.find("general");
+    if (gen && gen->isObject()) {
+        checkKey(gen, "notifications");
+        checkKey(gen, "hot_reload_config");
+        checkKey(gen, "check_for_updates");
         general.notifications = gen->getBool("notifications", general.notifications);
         general.hotReloadConfig = gen->getBool("hot_reload_config", general.hotReloadConfig);
+        general.checkForUpdates = gen->getBool("check_for_updates", general.checkForUpdates);
+    } else {
+        missing = true;
     }
-    if (const JsonValue* feat = root.find("features"); feat && feat->isObject()) {
+
+    const JsonValue* feat = root.find("features");
+    if (feat && feat->isObject()) {
+        checkKey(feat, "custom_markers");
+        checkKey(feat, "unlimited_map_zoom");
+        checkKey(feat, "default_2d_map");
+        checkKey(feat, "above_normal_priority");
+        checkKey(feat, "background_eco");
         features.customMarkers = feat->getBool("custom_markers", features.customMarkers);
         features.unlimitedMapZoom = feat->getBool("unlimited_map_zoom", features.unlimitedMapZoom);
         features.default2DMap = feat->getBool("default_2d_map", features.default2DMap);
         features.aboveNormalPriority = feat->getBool("above_normal_priority", features.aboveNormalPriority);
         features.backgroundEco = feat->getBool("background_eco", features.backgroundEco);
+    } else {
+        missing = true;
     }
+    if (outMissingKeys) *outMissingKeys = missing;
     return true;
 }
 
-std::string MainConfig::serialize() const { return toJson().dump(2); }
-
-bool MainConfig::deserialize(const std::string& text, std::string* err) {
-    JsonValue root;
-    if (!JsonValue::parse(text, &root, err)) return false;
-    return fromJson(root, err);
+std::string MainConfig::serialize() const {
+    auto b = [](bool v) { return v ? "true" : "false"; };
+    std::ostringstream out;
+    out << "// leaveret's QoL - Main Configuration (supports // comments and live hot-reload)\n"
+        << "{\n"
+        << "  \"mod\": \"leaveret's QoL\",\n"
+        << "  \"general\": {\n"
+        << "    // Show top-left in-game status notifications.\n"
+        << "    \"notifications\": " << b(general.notifications) << ",\n"
+        << "    // Automatically reload config files ~1.5 s after saving.\n"
+        << "    \"hot_reload_config\": " << b(general.hotReloadConfig) << ",\n"
+        << "    // Check GitHub Releases once on startup and notify if a newer version exists.\n"
+        << "    \"check_for_updates\": " << b(general.checkForUpdates) << "\n"
+        << "  },\n"
+        << "  \"features\": {\n"
+        << "    // Startup-disabled hook features install zero hooks/patches (enabling later requires a restart).\n"
+        << "    // Unlimited persistent map markers, Pause Map filter row, and Ctrl+K editor.\n"
+        << "    \"custom_markers\": " << b(features.customMarkers) << ",\n"
+        << "    // Expand Pause Map zoom-out, zoom-in (outdoors/interiors), and 3D far-clip.\n"
+        << "    \"unlimited_map_zoom\": " << b(features.unlimitedMapZoom) << ",\n"
+        << "    // Open the Pause Map natively in 2D top-down view (V still switches to 3D).\n"
+        << "    \"default_2d_map\": " << b(features.default2DMap) << ",\n"
+        << "    // Raise active game/host CPU priority to Above Normal (never downgrades High/Realtime).\n"
+        << "    \"above_normal_priority\": " << b(features.aboveNormalPriority) << ",\n"
+        << "    // Cut FPS/CPU load and mute/dim audio in memory while Alt-Tabbed out (live toggleable).\n"
+        << "    \"background_eco\": " << b(features.backgroundEco) << "\n"
+        << "  }\n"
+        << "}\n";
+    return out.str();
 }
 
-bool MainConfig::loadFromFile(const std::string& path, std::string* err) {
+bool MainConfig::deserialize(const std::string& text, std::string* err, bool* outMissingKeys) {
+    JsonValue root;
+    if (!JsonValue::parse(text, &root, err)) return false;
+    bool missing = false;
+    if (!fromJson(root, err, &missing)) return false;
+    const bool hasComments = (text.find("//") != std::string::npos || text.find("/*") != std::string::npos);
+    if (outMissingKeys) *outMissingKeys = missing || !hasComments;
+    return true;
+}
+
+bool MainConfig::loadFromFile(const std::string& path, std::string* err, bool* outMissingKeys) {
     std::string text;
     if (!readFileText(path, &text, err)) return false;
-    return deserialize(text, err);
+    return deserialize(text, err, outMissingKeys);
 }
 
 bool MainConfig::saveToFile(const std::string& path) const {
@@ -143,13 +200,20 @@ JsonValue MapMarkersConfig::toJson() const {
     return root;
 }
 
-bool MapMarkersConfig::fromJson(const JsonValue& root, std::string* warn) {
+bool MapMarkersConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMissingKeys) {
+    if (outMissingKeys) *outMissingKeys = false;
     if (!root.isObject()) {
         if (warn) *warn = "custom_markers config root is not a JSON object";
         return false;
     }
 
+    bool missing = false;
+    auto checkKey = [&](const JsonValue* obj, const char* key) {
+        if (!obj || !obj->isObject() || !obj->find(key)) missing = true;
+    };
+
     auto readKey = [&](const JsonValue* obj, const char* field, KeyCombo& dst) {
+        checkKey(obj, field);
         if (!obj || !obj->isObject()) return;
         if (const JsonValue* kv = obj->find(field); kv && kv->isString()) {
             KeyCombo parsed{};
@@ -167,17 +231,33 @@ bool MapMarkersConfig::fromJson(const JsonValue& root, std::string* warn) {
         readKey(keys, "rename_marker", renameMarkerKey);
         readKey(keys, "undo_last", undoLastKey);
         readKey(keys, "clear_all", clearAllKey);
+    } else {
+        missing = true;
     }
 
     if (const JsonValue* beh = root.find("behavior"); beh && beh->isObject()) {
+        checkKey(beh, "pin_player_when_no_waypoint");
+        checkKey(beh, "clear_waypoint_after_pin");
+        checkKey(beh, "remove_radius_meters");
+        checkKey(beh, "max_markers");
         pinPlayerWhenNoWaypoint = beh->getBool("pin_player_when_no_waypoint", pinPlayerWhenNoWaypoint);
         clearWaypointAfterPin = beh->getBool("clear_waypoint_after_pin", clearWaypointAfterPin);
         const double rawRad = beh->getNumber("remove_radius_meters", removeRadiusMeters);
         removeRadiusMeters = float(std::clamp(rawRad, 1.0, 500.0));
         maxMarkers = std::max(0, int(beh->getInt("max_markers", maxMarkers)));
+    } else {
+        missing = true;
     }
 
     if (const JsonValue* app = root.find("appearance"); app && app->isObject()) {
+        checkKey(app, "pause_map_filter_row");
+        checkKey(app, "filter_row_label");
+        checkKey(app, "default_style");
+        checkKey(app, "blip_icon");
+        checkKey(app, "marker_label");
+        checkKey(app, "minimap_range_meters");
+        checkKey(app, "native_range");
+        checkKey(app, "default_color");
         pauseMapFilterRow = app->getBool("pause_map_filter_row", pauseMapFilterRow);
         const std::string frl = app->getString("filter_row_label", filterRowLabel);
         if (!frl.empty()) filterRowLabel = frl;
@@ -203,27 +283,88 @@ bool MapMarkersConfig::fromJson(const JsonValue& root, std::string* warn) {
                 *warn = "unknown default_color value; keeping default";
             }
         }
+    } else {
+        missing = true;
     }
 
     if (const JsonValue* st = root.find("storage"); st && st->isObject()) {
+        checkKey(st, "data_file");
         const std::string df = st->getString("data_file", dataFile);
         if (!df.empty()) dataFile = df;
+    } else {
+        missing = true;
     }
+    if (outMissingKeys) *outMissingKeys = missing;
     return true;
 }
 
-std::string MapMarkersConfig::serialize() const { return toJson().dump(2); }
+std::string MapMarkersConfig::serialize() const {
+    auto b = [](bool v) { return v ? "true" : "false"; };
+    auto js = [](const std::string& s) { return JsonValue::makeString(s).dump(0); };
+    auto jn = [](double n) { return JsonValue::makeNumber(n).dump(0); };
+    const std::string iconJson =
+        (blipIconId >= 0) ? JsonValue::makeInt(blipIconId).dump(0) : js(blipIconRaw);
 
-bool MapMarkersConfig::deserialize(const std::string& text, std::string* err) {
-    JsonValue root;
-    if (!JsonValue::parse(text, &root, err)) return false;
-    return fromJson(root, err);
+    std::ostringstream out;
+    out << "// leaveret's QoL - Custom Markers Configuration (live hot-reloads on save)\n"
+        << "{\n"
+        << "  // Hotkeys (leave \"\" to unbind). Modifiers: Ctrl+, Shift+, Alt+.\n"
+        << "  \"keys\": {\n"
+        << "    // Remove targeted Custom Marker (if waypoint is on one), else pin a new marker.\n"
+        << "    \"pin_or_remove\": " << js(formatKeyCombo(pinOrRemoveKey)) << ",\n"
+        << "    // Cycle active color for newly placed markers.\n"
+        << "    \"cycle_color\": " << js(formatKeyCombo(cycleColorKey)) << ",\n"
+        << "    // Open the in-game marker editor (Name, Color, Icon) when waypoint targets a Custom Marker.\n"
+        << "    \"rename_marker\": " << js(formatKeyCombo(renameMarkerKey)) << ",\n"
+        << "    \"undo_last\": " << js(formatKeyCombo(undoLastKey)) << ",\n"
+        << "    \"clear_all\": " << js(formatKeyCombo(clearAllKey)) << "\n"
+        << "  },\n"
+        << "  \"behavior\": {\n"
+        << "    // Pin player position when pressing pin_or_remove without a map waypoint.\n"
+        << "    \"pin_player_when_no_waypoint\": " << b(pinPlayerWhenNoWaypoint) << ",\n"
+        << "    // Clear the GPS waypoint immediately after pinning.\n"
+        << "    \"clear_waypoint_after_pin\": " << b(clearWaypointAfterPin) << ",\n"
+        << "    // Fallback match radius (meters) when targeting an existing marker with a waypoint.\n"
+        << "    \"remove_radius_meters\": " << jn(removeRadiusMeters) << ",\n"
+        << "    // 0 = unlimited markers.\n"
+        << "    \"max_markers\": " << maxMarkers << "\n"
+        << "  },\n"
+        << "  \"appearance\": {\n"
+        << "    // Add a dedicated filter row to the Pause Map's left filter list (VISE).\n"
+        << "    \"pause_map_filter_row\": " << b(pauseMapFilterRow) << ",\n"
+        << "    \"filter_row_label\": " << js(filterRowLabel) << ",\n"
+        << "    \"default_style\": " << js(defaultStyle) << ",\n"
+        << "    // Default icon ID (0..94, see icons.txt) or custom blip_* name / 0xXXXXXXXX hash.\n"
+        << "    \"blip_icon\": " << iconJson << ",\n"
+        << "    \"marker_label\": " << js(markerLabel) << ",\n"
+        << "    // Minimap visibility: -1 = native culling, 0 = Pause Map only, >0 = custom meter radius.\n"
+        << "    \"minimap_range_meters\": " << jn(minimapRangeMeters) << ",\n"
+        << "    // Optional native range when minimap_range_meters is -1: \"\", \"short\", \"medium\", \"long\", \"pause_only\", \"always\".\n"
+        << "    \"native_range\": " << js(nativeRange) << ",\n"
+        << "    // Preset color ID (0..11, see colors.txt) or custom \"#RRGGBB\" hex.\n"
+        << "    \"default_color\": " << colorToJson(defaultColor).dump(0) << "\n"
+        << "  },\n"
+        << "  \"storage\": {\n"
+        << "    \"data_file\": " << js(dataFile) << "\n"
+        << "  }\n"
+        << "}\n";
+    return out.str();
 }
 
-bool MapMarkersConfig::loadFromFile(const std::string& path, std::string* err) {
+bool MapMarkersConfig::deserialize(const std::string& text, std::string* err, bool* outMissingKeys) {
+    JsonValue root;
+    if (!JsonValue::parse(text, &root, err)) return false;
+    bool missing = false;
+    if (!fromJson(root, err, &missing)) return false;
+    const bool hasComments = (text.find("//") != std::string::npos || text.find("/*") != std::string::npos);
+    if (outMissingKeys) *outMissingKeys = missing || !hasComments;
+    return true;
+}
+
+bool MapMarkersConfig::loadFromFile(const std::string& path, std::string* err, bool* outMissingKeys) {
     std::string text;
     if (!readFileText(path, &text, err)) return false;
-    return deserialize(text, err);
+    return deserialize(text, err, outMissingKeys);
 }
 
 bool MapMarkersConfig::saveToFile(const std::string& path) const {
@@ -242,11 +383,14 @@ JsonValue MapZoomConfig::toJson() const {
     return root;
 }
 
-bool MapZoomConfig::fromJson(const JsonValue& root, std::string* warn) {
+bool MapZoomConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMissingKeys) {
+    if (outMissingKeys) *outMissingKeys = false;
     if (!root.isObject()) {
         if (warn) *warn = "unlimited_map_zoom config root is not a JSON object";
         return false;
     }
+    bool missing = !root.find("min_zoom") || !root.find("max_zoom") ||
+                   !root.find("max_zoom_interior") || !root.find("far_clip");
     const float rawMin = float(root.getNumber("min_zoom", minZoom));
     const float rawMax = float(root.getNumber("max_zoom", maxZoom));
     const float rawInt = float(root.getNumber("max_zoom_interior", maxZoomInterior));
@@ -256,21 +400,41 @@ bool MapZoomConfig::fromJson(const JsonValue& root, std::string* warn) {
     maxZoom = s.maxZoom;
     maxZoomInterior = s.maxZoomInterior;
     farClip = s.farClip;
+    if (outMissingKeys) *outMissingKeys = missing;
     return true;
 }
 
-std::string MapZoomConfig::serialize() const { return toJson().dump(2); }
-
-bool MapZoomConfig::deserialize(const std::string& text, std::string* err) {
-    JsonValue root;
-    if (!JsonValue::parse(text, &root, err)) return false;
-    return fromJson(root, err);
+std::string MapZoomConfig::serialize() const {
+    auto jn = [](double n) { return JsonValue::makeNumber(n).dump(0); };
+    std::ostringstream out;
+    out << "// leaveret's QoL - Unlimited Map Zoom Configuration (live hot-reloads on save)\n"
+        << "{\n"
+        << "  // How far OUT you can zoom on the Pause Map (smaller = further out; stock is 0.04).\n"
+        << "  \"min_zoom\": " << jn(minZoom) << ",\n"
+        << "  // How far IN you can zoom outdoors (larger = closer in; stock is 1.2).\n"
+        << "  \"max_zoom\": " << jn(maxZoom) << ",\n"
+        << "  // How far IN you can zoom inside interiors (stock is 6.5).\n"
+        << "  \"max_zoom_interior\": " << jn(maxZoomInterior) << ",\n"
+        << "  // 3D Pause Map far-clip distance in meters (stock is 30000; prevents clipping below 0.033).\n"
+        << "  \"far_clip\": " << jn(farClip) << "\n"
+        << "}\n";
+    return out.str();
 }
 
-bool MapZoomConfig::loadFromFile(const std::string& path, std::string* err) {
+bool MapZoomConfig::deserialize(const std::string& text, std::string* err, bool* outMissingKeys) {
+    JsonValue root;
+    if (!JsonValue::parse(text, &root, err)) return false;
+    bool missing = false;
+    if (!fromJson(root, err, &missing)) return false;
+    const bool hasComments = (text.find("//") != std::string::npos || text.find("/*") != std::string::npos);
+    if (outMissingKeys) *outMissingKeys = missing || !hasComments;
+    return true;
+}
+
+bool MapZoomConfig::loadFromFile(const std::string& path, std::string* err, bool* outMissingKeys) {
     std::string text;
     if (!readFileText(path, &text, err)) return false;
-    return deserialize(text, err);
+    return deserialize(text, err, outMissingKeys);
 }
 
 bool MapZoomConfig::saveToFile(const std::string& path) const {

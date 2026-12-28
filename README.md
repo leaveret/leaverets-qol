@@ -20,7 +20,7 @@ Every feature can be toggled independently in `LeaveretsQoL.json`. Anything disa
 
 ## Configuration & Hot-Reload
 
-- Main toggles live in `LeaveretsQoL\LeaveretsQoL.json`; feature-specific settings live inside their respective subfolders under `LeaveretsQoL\`.
+- Main toggles live in `LeaveretsQoL\LeaveretsQoL.json` (including `notifications`, `hot_reload_config`, and `check_for_updates`); feature-specific settings live inside their respective subfolders under `LeaveretsQoL\`.
 - All config files accept comments (`//` and `/* */`) and reload live about 1.5 seconds after saving.
 - Features that started `true` can be toggled off and back on live. Features that started `false` never install hooks at boot, so enabling one requires a game restart (the plugin will notify you).
 

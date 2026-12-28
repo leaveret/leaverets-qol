@@ -31,10 +31,10 @@ struct BackgroundEcoConfig {
     bool autoPause = false;        // opt-in: pause world simulation while unfocused
 
     JsonValue toJson() const;
-    bool fromJson(const JsonValue& root, std::string* warn = nullptr);
+    bool fromJson(const JsonValue& root, std::string* warn = nullptr, bool* outMissingKeys = nullptr);
     std::string serialize() const;
-    bool deserialize(const std::string& text, std::string* err = nullptr);
-    bool loadFromFile(const std::string& path, std::string* err = nullptr);
+    bool deserialize(const std::string& text, std::string* err = nullptr, bool* outMissingKeys = nullptr);
+    bool loadFromFile(const std::string& path, std::string* err = nullptr, bool* outMissingKeys = nullptr);
     bool saveToFile(const std::string& path) const;
 };
 

@@ -187,11 +187,17 @@ JsonValue BackgroundEcoConfig::toJson() const {
     return root;
 }
 
-bool BackgroundEcoConfig::fromJson(const JsonValue& root, std::string* warn) {
+bool BackgroundEcoConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMissingKeys) {
+    if (outMissingKeys) *outMissingKeys = false;
     if (!root.isObject()) {
         if (warn) *warn = "background_eco config root is not a JSON object";
         return false;
     }
+    const bool missing = !root.find("trigger") || !root.find("delay_ms") || !root.find("target_fps") ||
+                         !root.find("audio_mode") || !root.find("dim_volume_percent") ||
+                         !root.find("lower_cpu_priority") || !root.find("eco_qos") ||
+                         !root.find("auto_pause");
+
     if (const JsonValue* tv = root.find("trigger"); tv && tv->isString()) {
         if (!parseEcoTriggerMode(tv->asString(), &trigger) && warn) {
             *warn = "unknown background_eco trigger: " + tv->asString();
@@ -210,21 +216,50 @@ bool BackgroundEcoConfig::fromJson(const JsonValue& root, std::string* warn) {
     autoPause = root.getBool("auto_pause", autoPause);
 
     *this = sanitizeBackgroundEcoConfig(*this);
+    if (outMissingKeys) *outMissingKeys = missing;
     return true;
 }
 
-std::string BackgroundEcoConfig::serialize() const { return toJson().dump(2); }
-
-bool BackgroundEcoConfig::deserialize(const std::string& text, std::string* err) {
-    JsonValue root;
-    if (!JsonValue::parse(text, &root, err)) return false;
-    return fromJson(root, err);
+std::string BackgroundEcoConfig::serialize() const {
+    const BackgroundEcoConfig s = sanitizeBackgroundEcoConfig(*this);
+    auto b = [](bool v) { return v ? "true" : "false"; };
+    std::ostringstream out;
+    out << "// leaveret's QoL - Alt-Tab Background Eco Configuration (live hot-reloads on save)\n"
+        << "{\n"
+        << "  // When to activate: \"unfocused\" (Alt-Tab / other monitor) or \"minimized\".\n"
+        << "  \"trigger\": \"" << ecoTriggerModeName(s.trigger) << "\",\n"
+        << "  // Delay in milliseconds after losing focus before activating (0..30000).\n"
+        << "  \"delay_ms\": " << s.delayMs << ",\n"
+        << "  // Background FPS cap (5..120), or 0 to disable FPS capping.\n"
+        << "  \"target_fps\": " << s.targetFps << ",\n"
+        << "  // In-memory audio handling (never touches Windows Volume Mixer): \"mute\", \"dim\", or \"none\".\n"
+        << "  \"audio_mode\": \"" << ecoAudioModeName(s.audioMode) << "\",\n"
+        << "  // Volume percentage (0..100) used when audio_mode is \"dim\".\n"
+        << "  \"dim_volume_percent\": " << s.dimVolumePercent << ",\n"
+        << "  // Temporarily lower process priority to Below Normal while in background.\n"
+        << "  \"lower_cpu_priority\": " << b(s.lowerCpuPriority) << ",\n"
+        << "  // Enable Windows 10/11 EcoQoS power throttling while in background.\n"
+        << "  \"eco_qos\": " << b(s.ecoQos) << ",\n"
+        << "  // Opt-in: pause in-game simulation and clock while unfocused.\n"
+        << "  \"auto_pause\": " << b(s.autoPause) << "\n"
+        << "}\n";
+    return out.str();
 }
 
-bool BackgroundEcoConfig::loadFromFile(const std::string& path, std::string* err) {
+bool BackgroundEcoConfig::deserialize(const std::string& text, std::string* err, bool* outMissingKeys) {
+    JsonValue root;
+    if (!JsonValue::parse(text, &root, err)) return false;
+    bool missing = false;
+    if (!fromJson(root, err, &missing)) return false;
+    const bool hasComments = (text.find("//") != std::string::npos || text.find("/*") != std::string::npos);
+    if (outMissingKeys) *outMissingKeys = missing || !hasComments;
+    return true;
+}
+
+bool BackgroundEcoConfig::loadFromFile(const std::string& path, std::string* err, bool* outMissingKeys) {
     std::string text;
     if (!readFileTextLocal(path, &text, err)) return false;
-    return deserialize(text, err);
+    return deserialize(text, err, outMissingKeys);
 }
 
 bool BackgroundEcoConfig::saveToFile(const std::string& path) const {

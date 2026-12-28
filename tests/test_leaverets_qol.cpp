@@ -1,5 +1,6 @@
 #include "background_eco.h"
 #include "blip_preview.h"
+#include "update_checker.h"
 #include "colors.h"
 #include "config.h"
 #include "icons.h"
@@ -713,6 +714,74 @@ void testBackgroundEcoConfigAndPacing() {
     std::printf("[PASS] testBackgroundEcoConfigAndPacing\n");
 }
 
+void testUpdateCheckerAndSemVer() {
+    MainConfig mc;
+    assert(mc.general.checkForUpdates == true);
+    mc.general.checkForUpdates = false;
+    const std::string mcText = mc.serialize();
+    assert(mcText.find("//") != std::string::npos);
+    MainConfig mc2;
+    bool missingMain = true;
+    assert(mc2.deserialize(mcText, nullptr, &missingMain));
+    assert(!missingMain);
+    assert(mc2.general.checkForUpdates == false);
+
+    // Older LeaveretsQoL.json missing newly added keys sets outMissingKeys=true while preserving existing values.
+    MainConfig oldMc;
+    bool oldMissing = false;
+    assert(oldMc.deserialize(R"({
+      "general": { "notifications": false, "hot_reload_config": true },
+      "features": { "custom_markers": true, "unlimited_map_zoom": false, "default_2d_map": true, "above_normal_priority": true }
+    })", nullptr, &oldMissing));
+    assert(oldMissing);
+    assert(oldMc.general.notifications == false);
+    assert(oldMc.general.checkForUpdates == true);
+    assert(oldMc.features.unlimitedMapZoom == false);
+    assert(oldMc.features.backgroundEco == true);
+
+    // Commented serializers for all 3 feature configs round-trip cleanly with missingKeys=false.
+    MapMarkersConfig mmc;
+    MapMarkersConfig mmc2;
+    bool missMmc = true;
+    assert(mmc.serialize().find("//") != std::string::npos);
+    assert(mmc2.deserialize(mmc.serialize(), nullptr, &missMmc) && !missMmc);
+
+    MapZoomConfig mzc;
+    MapZoomConfig mzc2;
+    bool missMzc = true;
+    assert(mzc.serialize().find("//") != std::string::npos);
+    assert(mzc2.deserialize(mzc.serialize(), nullptr, &missMzc) && !missMzc);
+
+    BackgroundEcoConfig bec;
+    BackgroundEcoConfig bec2;
+    bool missBec = true;
+    assert(bec.serialize().find("//") != std::string::npos);
+    assert(bec2.deserialize(bec.serialize(), nullptr, &missBec) && !missBec);
+    // Plain JSON without comments triggers one-time rewrite to add comments while preserving settings.
+    bool bareMissing = false;
+    BackgroundEcoConfig bec3;
+    assert(bec3.deserialize(bec.toJson().dump(2), nullptr, &bareMissing) && bareMissing);
+
+    SemVer v{};
+    assert(parseSemVer("v2.4.0", &v) && v.major == 2 && v.minor == 4 && v.patch == 0);
+    assert(parseSemVer(" 2.10.3 ", &v) && v.major == 2 && v.minor == 10 && v.patch == 3);
+    assert(!parseSemVer("not-a-version", &v));
+
+    assert(isNewerVersion("2.4.0", "v2.4.1"));
+    assert(isNewerVersion("2.4.0", "v2.10.0"));
+    assert(isNewerVersion("2.4.0", "v3.0.0"));
+    assert(!isNewerVersion("2.4.0", "v2.4.0"));
+    assert(!isNewerVersion("2.4.0", "v2.3.9"));
+    assert(!isNewerVersion("2.10.0", "v2.9.9"));
+
+    std::string tag;
+    assert(extractLatestReleaseTag(R"({"tag_name": "v2.5.0", "draft": false, "prerelease": false})", &tag));
+    assert(tag == "v2.5.0");
+    assert(!extractLatestReleaseTag(R"({"tag_name": "v2.6.0", "draft": true, "prerelease": false})", &tag));
+    assert(!extractLatestReleaseTag(R"({"tag_name": "v2.6.0", "draft": false, "prerelease": true})", &tag));
+    std::printf("[PASS] testUpdateCheckerAndSemVer\n");
+}
+
 }  // namespace
 
 int main() {
@@ -724,6 +793,7 @@ int main() {
     testMarkerEditorState();
     testBlipPreviewAndTtpfHash();
     testBackgroundEcoConfigAndPacing();
+    testUpdateCheckerAndSemVer();
     std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
     return 0;
 }

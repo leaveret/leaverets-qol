@@ -22,7 +22,9 @@
 #include "map_zoom.h"
 #include "marker_store.h"
 #include "text_input.h"
+#include "update_checker.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -174,6 +176,7 @@ std::string g_markersDataPath;
 lqol::MarkerManager g_markers;
 lqol::MapZoomPatcher g_mapZoom;
 lqol::BackgroundEcoController g_bgEco;
+lqol::UpdateChecker g_updateChecker;
 lqol::TextInputOverlay g_textInput;
 bool g_pendingRebuildBlips = false;
 int g_prevDefaultIconId = -2;
@@ -384,13 +387,126 @@ uint64_t fileWriteTime(const std::string& utf8Path) {
     return (uint64_t(fad.ftLastWriteTime.dwHighDateTime) << 32) | uint64_t(fad.ftLastWriteTime.dwLowDateTime);
 }
 
-void toast(const std::string& msg) {
+using ToastDrawRectFn = void (*)(float x, float y, float w, float h, uint32_t rgba);
+using ToastDrawTextFn = void (*)(const char* utf8, float x, float y, float size, uint32_t rgba, int align);
+using ToastGetTextWidthFn = float (*)(const char* utf8, float size);
+
+struct TopLeftToastItem {
+    std::string text;
+    uint64_t createdMs = 0;
+    uint64_t holdMs = 4000;
+    bool highlight = false;
+};
+
+class TopLeftToastOverlay {
+public:
+    void init() {
+        if (const HMODULE vh = GetModuleHandleW(L"ViceHook.dll")) {
+            m_drawRect = reinterpret_cast<ToastDrawRectFn>(GetProcAddress(vh, "drawRect"));
+            m_drawText = reinterpret_cast<ToastDrawTextFn>(GetProcAddress(vh, "drawText"));
+            m_getTextWidth = reinterpret_cast<ToastGetTextWidthFn>(GetProcAddress(vh, "getTextWidth"));
+        }
+    }
+
+    bool canDraw() const { return m_drawRect != nullptr && m_drawText != nullptr; }
+
+    void push(const std::string& msg, uint64_t holdMs = 4000, bool highlight = false) {
+        if (msg.empty()) return;
+        if (!canDraw()) {
+            showNotification(msg.c_str());
+            return;
+        }
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_items.size() >= 4) {
+            m_items.erase(m_items.begin());
+        }
+        m_items.push_back(TopLeftToastItem{msg, GetTickCount64(), holdMs, highlight});
+    }
+
+    void clear() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_items.clear();
+    }
+
+    void render(uint64_t nowMs) {
+        if (!canDraw()) return;
+        std::vector<TopLeftToastItem> snap;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            constexpr uint64_t kFadeInMs = 140;
+            constexpr uint64_t kFadeOutMs = 320;
+            m_items.erase(std::remove_if(m_items.begin(), m_items.end(), [&](const TopLeftToastItem& it) {
+                const uint64_t age = (nowMs >= it.createdMs) ? (nowMs - it.createdMs) : 0;
+                return age >= (kFadeInMs + it.holdMs + kFadeOutMs);
+            }), m_items.end());
+            snap = m_items;
+        }
+        if (snap.empty()) return;
+
+        constexpr uint64_t kFadeInMs = 140;
+        constexpr uint64_t kFadeOutMs = 320;
+        constexpr float kX = 0.014f;
+        constexpr float kStartY = 0.022f;
+        constexpr float kH = 0.034f;
+        constexpr float kGap = 0.006f;
+        constexpr float kTextSize = 0.0138f;
+        constexpr float kAccentW = 0.0028f;
+        constexpr float kPadLeft = 0.011f;
+        constexpr float kPadRight = 0.012f;
+
+        auto withAlpha = [](uint32_t rgb, float a) -> uint32_t {
+            const uint32_t alpha = uint32_t(std::clamp(int(std::lround(a * 255.0f)), 0, 255));
+            return (rgb << 8) | alpha;
+        };
+
+        float y = kStartY;
+        for (const TopLeftToastItem& it : snap) {
+            const uint64_t age = (nowMs >= it.createdMs) ? (nowMs - it.createdMs) : 0;
+            float alpha = 1.0f;
+            if (age < kFadeInMs) {
+                alpha = float(age) / float(kFadeInMs);
+            } else if (age > kFadeInMs + it.holdMs) {
+                const uint64_t outAge = age - (kFadeInMs + it.holdMs);
+                alpha = std::max(0.0f, 1.0f - float(outAge) / float(kFadeOutMs));
+            }
+            if (alpha <= 0.01f) continue;
+
+            float textW = m_getTextWidth ? m_getTextWidth(it.text.c_str(), kTextSize) : 0.0f;
+            if (textW <= 0.0f) {
+                textW = float(lqol::TextEditBuffer::codepointCount(it.text)) * kTextSize * 0.44f;
+            }
+            const float boxW = std::clamp(textW + kPadLeft + kPadRight, 0.16f, 0.56f);
+            const uint32_t accentRgb = it.highlight ? 0x5AE0A8u : 0xE6B84Cu;
+
+            m_drawRect(kX, y, boxW, kH, withAlpha(0x11131Fu, alpha * 0.88f));
+            m_drawRect(kX, y, boxW, 0.0014f, withAlpha(0xFFFFFFu, alpha * 0.14f));
+            m_drawRect(kX, y + kH - 0.0014f, boxW, 0.0014f, withAlpha(0xFFFFFFu, alpha * 0.14f));
+            m_drawRect(kX + boxW - 0.0009f, y, 0.0009f, kH, withAlpha(0xFFFFFFu, alpha * 0.14f));
+            m_drawRect(kX, y, kAccentW, kH, withAlpha(accentRgb, alpha));
+            m_drawText(it.text.c_str(), kX + kPadLeft, (y + kH * 0.5f) - kTextSize * 0.74f,
+                       kTextSize, withAlpha(0xF2F4FAu, alpha), 0);
+
+            y += kH + kGap;
+        }
+    }
+
+private:
+    ToastDrawRectFn m_drawRect = nullptr;
+    ToastDrawTextFn m_drawText = nullptr;
+    ToastGetTextWidthFn m_getTextWidth = nullptr;
+    std::mutex m_mu;
+    std::vector<TopLeftToastItem> m_items;
+};
+
+TopLeftToastOverlay g_toasts;
+
+void toast(const std::string& msg, uint64_t holdMs = 4000, bool highlight = false) {
     bool show = true;
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         show = g_mainCfg.general.notifications;
     }
-    if (show && !msg.empty()) showNotification(msg.c_str());
+    if (show && !msg.empty()) g_toasts.push(msg, holdMs, highlight);
 }
 
 using GetGameBaseFn = void* (*)();
@@ -776,8 +892,12 @@ void loadOrCreateMainConfig(bool isReload) {
     ensureDirExists(g_paths.rootDir);
     lqol::MainConfig next{};
     std::string err;
-    if (next.loadFromFile(g_paths.mainConfigPath, &err)) {
+    bool missingKeys = false;
+    if (next.loadFromFile(g_paths.mainConfigPath, &err, &missingKeys)) {
         if (!err.empty()) logMsg("Main config warning: " + err);
+        if (missingKeys && next.saveToFile(g_paths.mainConfigPath)) {
+            logMsg("Added new default option(s) to " + g_paths.mainConfigPath);
+        }
     } else {
         if (isReload) {
             logMsg("Main config reload failed (" + err + "), keeping previous");
@@ -847,8 +967,12 @@ void loadOrCreateMapZoomConfig(bool isReload) {
     ensureDirExists(g_paths.mapZoomDir);
     lqol::MapZoomConfig next{};
     std::string err;
-    if (next.loadFromFile(g_paths.mapZoomConfigPath, &err)) {
+    bool missingKeys = false;
+    if (next.loadFromFile(g_paths.mapZoomConfigPath, &err, &missingKeys)) {
         if (!err.empty()) logMsg("unlimited_map_zoom config warning: " + err);
+        if (missingKeys && next.saveToFile(g_paths.mapZoomConfigPath)) {
+            logMsg("Added new default option(s) to " + g_paths.mapZoomConfigPath);
+        }
     } else {
         if (isReload) {
             logMsg("unlimited_map_zoom config reload failed (" + err + "), keeping previous");
@@ -882,8 +1006,12 @@ void loadOrCreateBgEcoConfig(bool isReload) {
     ensureDirExists(g_paths.bgEcoDir);
     lqol::BackgroundEcoConfig next{};
     std::string err;
-    if (next.loadFromFile(g_paths.bgEcoConfigPath, &err)) {
+    bool missingKeys = false;
+    if (next.loadFromFile(g_paths.bgEcoConfigPath, &err, &missingKeys)) {
         if (!err.empty()) logMsg("background_eco config warning: " + err);
+        if (missingKeys && next.saveToFile(g_paths.bgEcoConfigPath)) {
+            logMsg("Added new default option(s) to " + g_paths.bgEcoConfigPath);
+        }
     } else {
         if (isReload) {
             logMsg("background_eco config reload failed (" + err + "), keeping previous");
@@ -915,8 +1043,12 @@ void loadOrCreateMarkersConfig(bool isReload) {
     ensureDirExists(g_paths.markersDir);
     lqol::MapMarkersConfig next{};
     std::string err;
-    if (next.loadFromFile(g_paths.markersConfigPath, &err)) {
+    bool missingKeys = false;
+    if (next.loadFromFile(g_paths.markersConfigPath, &err, &missingKeys)) {
         if (!err.empty()) logMsg("custom_markers config warning: " + err);
+        if (missingKeys && next.saveToFile(g_paths.markersConfigPath)) {
+            logMsg("Added new default option(s) to " + g_paths.markersConfigPath);
+        }
     } else {
         if (isReload) {
             logMsg("custom_markers config reload failed (" + err + "), keeping previous");
@@ -1065,6 +1197,16 @@ void scriptMain() {
     loadOrCreateMapZoomConfig(false);
     g_bgEco.setCallbacks(&logMsg, &onBackgroundEcoStateChanged);
     loadOrCreateBgEcoConfig(false);
+    g_toasts.init();
+
+    bool wantUpdateCheck = false;
+    {
+        std::lock_guard<std::mutex> lock(g_cfgMutex);
+        wantUpdateCheck = g_mainCfg.general.checkForUpdates;
+    }
+    if (wantUpdateCheck) {
+        g_updateChecker.startAsync(lqol::kModVersion, &logMsg);
+    }
 
     LiveMapBackend backend;
     const uintptr_t gameBase = resolveGameBase();
@@ -1078,7 +1220,7 @@ void scriptMain() {
             regUnload(g_module, &onPluginUnloadScriptThread);
         }
     }
-    logMsg("leaveret's QoL v2.3.1 started (" + g_textInput.capabilitySummary() + ")");
+    logMsg(std::string("leaveret's QoL v") + lqol::kModVersion + " started (" + g_textInput.capabilitySummary() + ")");
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         if (g_mainCfg.features.backgroundEco) {
@@ -1116,6 +1258,8 @@ void scriptMain() {
     for (;;) {
         if (g_shuttingDown.load(std::memory_order_acquire)) {
             syncWorldPause(false, false);
+            g_updateChecker.shutdown();
+            g_toasts.clear();
             g_bgEco.shutdown(true);
             applyProcessPriority(false, true);
             g_textInput.shutdown();
@@ -1162,12 +1306,23 @@ void scriptMain() {
             applyProcessPriority(mainSnap.features.aboveNormalPriority);
             g_mapZoom.syncDefault2DFlag();
             const int restored = g_markers.syncBlips(backend, mainSnap.features.customMarkers, markersSnap);
-            char buf[160];
-            std::snprintf(buf, sizeof buf, "leaveret's QoL loaded (%d markers active, %s to pin)",
-                          restored, lqol::formatKeyCombo(markersSnap.pinOrRemoveKey).c_str());
-            logMsg(buf);
-            toast(buf);
+            char logBuf[128];
+            std::snprintf(logBuf, sizeof logBuf, "leaveret's QoL v%s loaded (%d markers active)",
+                          lqol::kModVersion, restored);
+            logMsg(logBuf);
+
+            std::string newTag;
+            if (mainSnap.general.checkForUpdates && g_updateChecker.consumeUpdateAvailable(&newTag)) {
+                toast("leaveret's QoL loaded  \xC2\xB7  Update available (" + newTag + ")", 5500, true);
+            } else {
+                toast("leaveret's QoL loaded");
+            }
             nextSyncMs = GetTickCount64() + 1500;
+        } else if (announcedLoad && mainSnap.general.checkForUpdates) {
+            std::string newTag;
+            if (g_updateChecker.consumeUpdateAvailable(&newTag)) {
+                toast("leaveret's QoL  \xC2\xB7  Update available (" + newTag + ")", 5500, true);
+            }
         }
 
         if (g_pendingRebuildBlips && backend.isWorldReady()) {
@@ -1326,6 +1481,7 @@ void scriptMain() {
             }
         }
 
+        g_toasts.render(GetTickCount64());
         g_bgEco.paceScriptFrame(g_textInput.isActive(), g_shuttingDown);
         scriptWait(0);
     }
@@ -1342,6 +1498,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
         keyboardHandlerRegister(onKeyboard);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_shuttingDown.store(true, std::memory_order_release);
+        g_updateChecker.shutdown();
         g_bgEco.shutdown(false);
         applyProcessPriority(false, true);
         g_textInput.shutdown();

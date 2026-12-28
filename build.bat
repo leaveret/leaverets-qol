@@ -118,7 +118,7 @@ if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS ^
     /I"%VH_INC%" /Isrc ^
     /Fo:build\ ^
-    src\json.cpp src\keys.cpp src\icons.cpp src\colors.cpp src\ttpf.cpp src\blip_preview.cpp src\map_zoom.cpp src\background_eco.cpp src\text_input.cpp src\config.cpp src\marker_store.cpp src\main.cpp ^
+    src\json.cpp src\keys.cpp src\icons.cpp src\colors.cpp src\ttpf.cpp src\blip_preview.cpp src\map_zoom.cpp src\background_eco.cpp src\update_checker.cpp src\text_input.cpp src\config.cpp src\marker_store.cpp src\main.cpp ^
     /Fe:dist\LeaveretsQoL.asi ^
     /link /NOLOGO build\ViceHook_compat.lib user32.lib
 if errorlevel 1 exit /b 1

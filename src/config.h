@@ -12,6 +12,7 @@ namespace lqol {
 struct GeneralConfig {
     bool notifications = true;
     bool hotReloadConfig = true;
+    bool checkForUpdates = true;
 };
 
 struct FeatureToggles {
@@ -28,10 +29,10 @@ struct MainConfig {
     FeatureToggles features;
 
     JsonValue toJson() const;
-    bool fromJson(const JsonValue& root, std::string* warn = nullptr);
+    bool fromJson(const JsonValue& root, std::string* warn = nullptr, bool* outMissingKeys = nullptr);
     std::string serialize() const;
-    bool deserialize(const std::string& text, std::string* err = nullptr);
-    bool loadFromFile(const std::string& path, std::string* err = nullptr);
+    bool deserialize(const std::string& text, std::string* err = nullptr, bool* outMissingKeys = nullptr);
+    bool loadFromFile(const std::string& path, std::string* err = nullptr, bool* outMissingKeys = nullptr);
     bool saveToFile(const std::string& path) const;
 };
 
@@ -67,10 +68,10 @@ struct MapMarkersConfig {
     std::string dataFile = "markers.json";
 
     JsonValue toJson() const;
-    bool fromJson(const JsonValue& root, std::string* warn = nullptr);
+    bool fromJson(const JsonValue& root, std::string* warn = nullptr, bool* outMissingKeys = nullptr);
     std::string serialize() const;
-    bool deserialize(const std::string& text, std::string* err = nullptr);
-    bool loadFromFile(const std::string& path, std::string* err = nullptr);
+    bool deserialize(const std::string& text, std::string* err = nullptr, bool* outMissingKeys = nullptr);
+    bool loadFromFile(const std::string& path, std::string* err = nullptr, bool* outMissingKeys = nullptr);
     bool saveToFile(const std::string& path) const;
 };
 
@@ -85,10 +86,10 @@ struct MapZoomConfig {
         return sanitizeMapZoomLimits(minZoom, maxZoom, maxZoomInterior, farClip);
     }
     JsonValue toJson() const;
-    bool fromJson(const JsonValue& root, std::string* warn = nullptr);
+    bool fromJson(const JsonValue& root, std::string* warn = nullptr, bool* outMissingKeys = nullptr);
     std::string serialize() const;
-    bool deserialize(const std::string& text, std::string* err = nullptr);
-    bool loadFromFile(const std::string& path, std::string* err = nullptr);
+    bool deserialize(const std::string& text, std::string* err = nullptr, bool* outMissingKeys = nullptr);
+    bool loadFromFile(const std::string& path, std::string* err = nullptr, bool* outMissingKeys = nullptr);
     bool saveToFile(const std::string& path) const;
 };
 
