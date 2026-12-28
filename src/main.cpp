@@ -27,6 +27,7 @@
 #include "permanent_hud.h"
 #include "responsive_minimap.h"
 #include "text_input.h"
+#include "toast.h"
 #include "update_checker.h"
 
 #include <algorithm>
@@ -46,6 +47,8 @@ constexpr uint64_t kNativeBlipSetTextByHash = 0xDDBB343E2839E45Eull;
 constexpr uint64_t kNativeIsStoredRouteToBlip = 0x8F65275C99A73674ull;
 constexpr uint64_t kNativeSetTimeScale = 0xAF7AB7A9697D509Full;
 constexpr uint64_t kNativePauseClock = 0x6D40C881B2E5A6F3ull;
+constexpr uint64_t kNativeIsScreenFadedIn = 0x0430B50DC8065BD9ull;
+constexpr uint64_t kNativeIsScreenFadedOut = 0x20D007B80AB8D37Full;
 
 constexpr uint32_t kViseMapStyleFlagSpriteColor = 0x1u;
 constexpr uint32_t kViseMapStyleFlagCategory = 0x8u;
@@ -405,12 +408,19 @@ using ToastDrawRectFn = void (*)(float x, float y, float w, float h, uint32_t rg
 using ToastDrawTextFn = void (*)(const char* utf8, float x, float y, float size, uint32_t rgba, int align);
 using ToastGetTextWidthFn = float (*)(const char* utf8, float size);
 
-struct TopLeftToastItem {
-    std::string text;
-    uint64_t createdMs = 0;
-    uint64_t holdMs = 4000;
-    bool highlight = false;
-};
+bool isGameWindowForeground() {
+    const HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+bool isScreenVisibleForToasts() {
+    if (!isGameWindowForeground()) return false;
+    if (nativeExists(kNativeIsScreenFadedOut) != FALSE && CAM::IS_SCREEN_FADED_OUT() != FALSE) return false;
+    return true;
+}
 
 class TopLeftToastOverlay {
 public:
@@ -424,41 +434,36 @@ public:
 
     bool canDraw() const { return m_drawRect != nullptr && m_drawText != nullptr; }
 
-    void push(const std::string& msg, uint64_t holdMs = 4000, bool highlight = false) {
+    void push(const std::string& msg, uint64_t minHoldMs = 0, bool highlight = false) {
         if (msg.empty()) return;
         if (!canDraw()) {
             showNotification(msg.c_str());
             return;
         }
         std::lock_guard<std::mutex> lock(m_mu);
-        if (m_items.size() >= 4) {
-            m_items.erase(m_items.begin());
-        }
-        m_items.push_back(TopLeftToastItem{msg, GetTickCount64(), holdMs, highlight});
+        m_queue.push(msg, double(minHoldMs), highlight);
     }
 
     void clear() {
         std::lock_guard<std::mutex> lock(m_mu);
-        m_items.clear();
+        m_queue.clear();
+        m_lastRenderMs = 0;
     }
 
-    void render(uint64_t nowMs) {
+    void render(uint64_t nowMs, bool foregroundVisible) {
         if (!canDraw()) return;
-        std::vector<TopLeftToastItem> snap;
+        std::vector<lqol::ToastRenderItem> items;
         {
             std::lock_guard<std::mutex> lock(m_mu);
-            constexpr uint64_t kFadeInMs = 140;
-            constexpr uint64_t kFadeOutMs = 320;
-            m_items.erase(std::remove_if(m_items.begin(), m_items.end(), [&](const TopLeftToastItem& it) {
-                const uint64_t age = (nowMs >= it.createdMs) ? (nowMs - it.createdMs) : 0;
-                return age >= (kFadeInMs + it.holdMs + kFadeOutMs);
-            }), m_items.end());
-            snap = m_items;
+            double dtMs = 0.0;
+            if (m_lastRenderMs != 0 && nowMs > m_lastRenderMs) {
+                dtMs = double(nowMs - m_lastRenderMs);
+            }
+            m_lastRenderMs = nowMs;
+            items = m_queue.tickAndLayout(dtMs, foregroundVisible);
         }
-        if (snap.empty()) return;
+        if (items.empty()) return;
 
-        constexpr uint64_t kFadeInMs = 140;
-        constexpr uint64_t kFadeOutMs = 320;
         constexpr float kX = 0.014f;
         constexpr float kStartY = 0.022f;
         constexpr float kH = 0.034f;
@@ -466,39 +471,30 @@ public:
         constexpr float kTextSize = 0.0138f;
         constexpr float kAccentW = 0.0028f;
         constexpr float kPadLeft = 0.011f;
-        constexpr float kPadRight = 0.012f;
+        constexpr float kPadRight = 0.014f;
 
         auto withAlpha = [](uint32_t rgb, float a) -> uint32_t {
             const uint32_t alpha = uint32_t(std::clamp(int(std::lround(a * 255.0f)), 0, 255));
             return (rgb << 8) | alpha;
         };
 
+        // Newest toast draws at the top (kStartY); older toasts stack downward below it.
         float y = kStartY;
-        for (const TopLeftToastItem& it : snap) {
-            const uint64_t age = (nowMs >= it.createdMs) ? (nowMs - it.createdMs) : 0;
-            float alpha = 1.0f;
-            if (age < kFadeInMs) {
-                alpha = float(age) / float(kFadeInMs);
-            } else if (age > kFadeInMs + it.holdMs) {
-                const uint64_t outAge = age - (kFadeInMs + it.holdMs);
-                alpha = std::max(0.0f, 1.0f - float(outAge) / float(kFadeOutMs));
-            }
-            if (alpha <= 0.01f) continue;
-
-            float textW = m_getTextWidth ? m_getTextWidth(it.text.c_str(), kTextSize) : 0.0f;
+        for (const lqol::ToastRenderItem& it : items) {
+            float textW = m_getTextWidth ? m_getTextWidth(it.displayText.c_str(), kTextSize) : 0.0f;
             if (textW <= 0.0f) {
-                textW = float(lqol::TextEditBuffer::codepointCount(it.text)) * kTextSize * 0.44f;
+                textW = float(lqol::TextEditBuffer::codepointCount(it.displayText)) * kTextSize * 0.44f;
             }
-            const float boxW = std::clamp(textW + kPadLeft + kPadRight, 0.16f, 0.56f);
+            const float boxW = std::clamp(textW + kPadLeft + kPadRight, 0.16f, 0.62f);
             const uint32_t accentRgb = it.highlight ? 0x5AE0A8u : 0xE6B84Cu;
 
-            m_drawRect(kX, y, boxW, kH, withAlpha(0x11131Fu, alpha * 0.88f));
-            m_drawRect(kX, y, boxW, 0.0014f, withAlpha(0xFFFFFFu, alpha * 0.14f));
-            m_drawRect(kX, y + kH - 0.0014f, boxW, 0.0014f, withAlpha(0xFFFFFFu, alpha * 0.14f));
-            m_drawRect(kX + boxW - 0.0009f, y, 0.0009f, kH, withAlpha(0xFFFFFFu, alpha * 0.14f));
-            m_drawRect(kX, y, kAccentW, kH, withAlpha(accentRgb, alpha));
-            m_drawText(it.text.c_str(), kX + kPadLeft, (y + kH * 0.5f) - kTextSize * 0.74f,
-                       kTextSize, withAlpha(0xF2F4FAu, alpha), 0);
+            m_drawRect(kX, y, boxW, kH, withAlpha(0x11131Fu, it.alpha * 0.88f));
+            m_drawRect(kX, y, boxW, 0.0014f, withAlpha(0xFFFFFFu, it.alpha * 0.14f));
+            m_drawRect(kX, y + kH - 0.0014f, boxW, 0.0014f, withAlpha(0xFFFFFFu, it.alpha * 0.14f));
+            m_drawRect(kX + boxW - 0.0009f, y, 0.0009f, kH, withAlpha(0xFFFFFFu, it.alpha * 0.14f));
+            m_drawRect(kX, y, kAccentW, kH, withAlpha(accentRgb, it.alpha));
+            m_drawText(it.displayText.c_str(), kX + kPadLeft, (y + kH * 0.5f) - kTextSize * 0.74f,
+                       kTextSize, withAlpha(0xF2F4FAu, it.alpha), 0);
 
             y += kH + kGap;
         }
@@ -509,18 +505,19 @@ private:
     ToastDrawTextFn m_drawText = nullptr;
     ToastGetTextWidthFn m_getTextWidth = nullptr;
     std::mutex m_mu;
-    std::vector<TopLeftToastItem> m_items;
+    lqol::ToastQueue m_queue;
+    uint64_t m_lastRenderMs = 0;
 };
 
 TopLeftToastOverlay g_toasts;
 
-void toast(const std::string& msg, uint64_t holdMs = 4000, bool highlight = false) {
+void toast(const std::string& msg, uint64_t minHoldMs = 0, bool highlight = false) {
     bool show = true;
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         show = g_mainCfg.general.notifications;
     }
-    if (show && !msg.empty()) g_toasts.push(msg, holdMs, highlight);
+    if (show && !msg.empty()) g_toasts.push(msg, minHoldMs, highlight);
 }
 
 using GetGameBaseFn = void* (*)();
@@ -1399,6 +1396,8 @@ void scriptMain() {
     uint64_t prevTickMs = GetTickCount64();
     g_lastScriptTickMs.store(prevTickMs, std::memory_order_release);
     bool announcedLoad = false;
+    bool announcedStartupToast = false;
+    uint64_t worldReadyMs = 0;
 
     for (;;) {
         if (g_shuttingDown.load(std::memory_order_acquire)) {
@@ -1459,6 +1458,7 @@ void scriptMain() {
 
         if (!announcedLoad && backend.isWorldReady()) {
             announcedLoad = true;
+            worldReadyMs = GetTickCount64();
             applyProcessPriority(mainSnap.features.aboveNormalPriority);
             g_mapZoom.syncDefault2DFlag();
             g_permHud.sync(mainSnap.features.permanentHudElements,
@@ -1468,18 +1468,29 @@ void scriptMain() {
             std::snprintf(logBuf, sizeof logBuf, "leaveret's QoL v%s loaded (%d markers active)",
                           lqol::kModVersion, restored);
             logMsg(logBuf);
+            nextSyncMs = worldReadyMs + 1500;
+        }
 
-            std::string newTag;
-            if (mainSnap.general.checkForUpdates && g_updateChecker.consumeUpdateAvailable(&newTag)) {
-                toast("leaveret's QoL loaded  \xC2\xB7  Update available (" + newTag + ")", 5500, true);
-            } else {
-                toast("leaveret's QoL loaded");
+        // Wait until the game is faded in, foregrounded, and past VISE's deferred overlay init (~1.5 s)
+        // before showing the startup toast so it never disappears behind the loading screen or Alt-Tab.
+        if (announcedLoad && !announcedStartupToast) {
+            const uint64_t nowReadyMs = GetTickCount64();
+            const bool screenFadedIn =
+                (nativeExists(kNativeIsScreenFadedIn) == FALSE) || (CAM::IS_SCREEN_FADED_IN() != FALSE);
+            const bool overlayReadyWindow = (nowReadyMs >= worldReadyMs + 1500);
+            if (screenFadedIn && overlayReadyWindow && isGameWindowForeground()) {
+                announcedStartupToast = true;
+                std::string newTag;
+                if (mainSnap.general.checkForUpdates && g_updateChecker.consumeUpdateAvailable(&newTag)) {
+                    toast("leaveret's QoL loaded - Update available (" + newTag + ")", 7000, true);
+                } else {
+                    toast("leaveret's QoL loaded");
+                }
             }
-            nextSyncMs = GetTickCount64() + 1500;
-        } else if (announcedLoad && mainSnap.general.checkForUpdates) {
+        } else if (announcedStartupToast && mainSnap.general.checkForUpdates) {
             std::string newTag;
             if (g_updateChecker.consumeUpdateAvailable(&newTag)) {
-                toast("leaveret's QoL  \xC2\xB7  Update available (" + newTag + ")", 5500, true);
+                toast("leaveret's QoL: Update available (" + newTag + ")", 7000, true);
             }
         }
 
@@ -1651,7 +1662,7 @@ void scriptMain() {
             }
         }
 
-        g_toasts.render(GetTickCount64());
+        g_toasts.render(GetTickCount64(), isScreenVisibleForToasts());
         g_bgEco.paceScriptFrame(g_textInput.isActive(), g_shuttingDown);
         scriptWait(0);
     }

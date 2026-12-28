@@ -11,6 +11,7 @@
 #include "permanent_hud.h"
 #include "responsive_minimap.h"
 #include "text_input.h"
+#include "toast.h"
 #include "ttpf.h"
 
 #include <cassert>
@@ -940,6 +941,48 @@ void testPermanentHudElementsConfigAndCatalog() {
     std::printf("[PASS] testPermanentHudElementsConfigAndCatalog\n");
 }
 
+void testToastQueueStackingAndTimer() {
+    ToastQueue q;
+    q.push("First");
+    q.push("Second");
+    q.push("Third");
+
+    // Newest appears at index 0 (top), older items stack downward below it.
+    auto laid = q.tickAndLayout(16.0, true);
+    assert(laid.size() == 3);
+    assert(laid[0].displayText == "Third");
+    assert(laid[1].displayText == "Second");
+    assert(laid[2].displayText == "First");
+
+    // Background / Alt-Tab frames do NOT advance toast timers.
+    for (int i = 0; i < 200; ++i) {
+        laid = q.tickAndLayout(50.0, false);
+    }
+    assert(laid.size() == 3);
+
+    // Single massive loading hitch (5000 ms) is clamped to <= 80 ms so toasts never vanish instantly.
+    laid = q.tickAndLayout(5000.0, true);
+    assert(laid.size() == 3);
+
+    // Duplicate message collapses with "(x2)" counter and moves to the top.
+    q.push("First");
+    laid = q.tickAndLayout(16.0, true);
+    assert(laid.size() == 3);
+    assert(laid[0].displayText == "First  (x2)");
+    assert(laid[1].displayText == "Third");
+    assert(laid[2].displayText == "Second");
+
+    // Highlighted update toast lives at least 7000 ms of active foreground frames.
+    ToastQueue uq;
+    uq.push("leaveret's QoL: Update available (v2.6.1)", 7000.0, true);
+    for (int i = 0; i < 80; ++i) uq.tickAndLayout(80.0, true);  // 6400 ms elapsed
+    auto ul = uq.tickAndLayout(16.0, true);
+    assert(ul.size() == 1 && ul[0].highlight);
+    for (int i = 0; i < 20; ++i) uq.tickAndLayout(80.0, true);  // > 7000 ms elapsed
+    assert(uq.empty());
+    std::printf("[PASS] testToastQueueStackingAndTimer\n");
+}
+
 }  // namespace
 
 int main() {
@@ -954,6 +997,7 @@ int main() {
     testUpdateCheckerAndSemVer();
     testResponsiveMinimapConfigAndMath();
     testPermanentHudElementsConfigAndCatalog();
+    testToastQueueStackingAndTimer();
     std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
     return 0;
 }
