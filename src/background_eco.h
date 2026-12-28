@@ -2,6 +2,7 @@
 #include "json.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -49,6 +50,10 @@ bool parseEcoAudioMode(const std::string& s, EcoAudioMode* out);
 // can never approach GTA VI's 20 s hang watchdog or stack with a port's own FPS limiter.
 int computeBackgroundSleepMs(double elapsedMs, int targetFps);
 
+// Pure in-memory PCM attenuation helpers used by transient WASAPI / Spatial Audio hooks.
+void scalePcmFloat32(float* samples, size_t count, float gain);
+void scalePcmInt16(int16_t* samples, size_t count, float gain);
+
 // Pure focus/delay state machine (unit-tested on Linux).
 class BackgroundEcoFocusState {
 public:
@@ -64,8 +69,9 @@ private:
 };
 
 #ifdef _WIN32
-// Runtime controller: manages a lightweight background focus/WASAPI/EcoQoS thread (only running
-// while background_eco is enabled) plus non-stacking script-frame pacing.
+// Runtime controller: manages a lightweight background focus/EcoQoS thread and transient
+// in-memory audio hooks (IAudioRenderClient + ISpatialAudioObjectRenderStream, never touching
+// Windows Volume Mixer or Registry) plus non-stacking script-frame pacing.
 class BackgroundEcoController {
 public:
     using LogFn = void (*)(const std::string&);

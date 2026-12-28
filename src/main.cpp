@@ -1078,7 +1078,7 @@ void scriptMain() {
             regUnload(g_module, &onPluginUnloadScriptThread);
         }
     }
-    logMsg("leaveret's QoL v2.3.0 started (" + g_textInput.capabilitySummary() + ")");
+    logMsg("leaveret's QoL v2.3.1 started (" + g_textInput.capabilitySummary() + ")");
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         if (g_mainCfg.features.backgroundEco) {

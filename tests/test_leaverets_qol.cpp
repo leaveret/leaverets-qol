@@ -629,6 +629,19 @@ void testBackgroundEcoConfigAndPacing() {
     const ModPaths paths = ModPaths::fromBaseDir("C:\\Game\\plugins\\", '\\');
     assert(paths.bgEcoConfigPath == "C:\\Game\\plugins\\LeaveretsQoL\\background_eco\\config.json");
 
+    // In-memory PCM scaling helpers (used by transient WASAPI / Spatial Audio hooks).
+    float fSamples[4] = {1.0f, -0.5f, 0.25f, -1.0f};
+    scalePcmFloat32(fSamples, 4, 0.2f);
+    assert(std::fabs(fSamples[0] - 0.2f) < 1e-5f && std::fabs(fSamples[1] + 0.1f) < 1e-5f);
+    scalePcmFloat32(fSamples, 4, 0.0f);
+    assert(fSamples[0] == 0.0f && fSamples[3] == 0.0f);
+
+    int16_t iSamples[4] = {10000, -20000, 1000, -1000};
+    scalePcmInt16(iSamples, 4, 0.15f);
+    assert(iSamples[0] == 1500 && iSamples[1] == -3000);
+    scalePcmInt16(iSamples, 4, 0.0f);
+    assert(iSamples[0] == 0 && iSamples[1] == 0);
+
     MainConfig mc;
     assert(mc.features.backgroundEco == true);
     mc.features.backgroundEco = false;

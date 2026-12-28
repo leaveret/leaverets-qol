@@ -2,14 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
-#include <audiopolicy.h>
+#include <audioclient.h>
 #include <mmdeviceapi.h>
+#include <spatialaudioclient.h>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -116,6 +119,29 @@ int computeBackgroundSleepMs(double elapsedMs, int targetFps) {
     return std::min(200, int(std::floor(remain + 0.5)));
 }
 
+void scalePcmFloat32(float* samples, size_t count, float gain) {
+    if (!samples || count == 0 || gain >= 0.999f) return;
+    if (gain <= 0.001f) {
+        std::memset(samples, 0, count * sizeof(float));
+        return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        samples[i] *= gain;
+    }
+}
+
+void scalePcmInt16(int16_t* samples, size_t count, float gain) {
+    if (!samples || count == 0 || gain >= 0.999f) return;
+    if (gain <= 0.001f) {
+        std::memset(samples, 0, count * sizeof(int16_t));
+        return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const float v = std::clamp(float(samples[i]) * gain, -32768.0f, 32767.0f);
+        samples[i] = int16_t(std::lrintf(v));
+    }
+}
+
 void BackgroundEcoFocusState::reset() {
     m_conditionMet = false;
     m_ecoActive = false;
@@ -211,15 +237,11 @@ namespace {
 using CoInitializeExFn = HRESULT(WINAPI*)(LPVOID, DWORD);
 using CoUninitializeFn = void(WINAPI*)();
 using CoCreateInstanceFn = HRESULT(WINAPI*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
+using CoTaskMemFreeFn = void(WINAPI*)(LPVOID);
 using SetProcessInformationFn = BOOL(WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
 
-struct SavedAudioSession {
-    ISimpleAudioVolume* vol = nullptr;
-    uintptr_t identity = 0;
-    bool changedMute = false;
-    bool changedVol = false;
-    float origVol = 1.0f;
-};
+constexpr GUID kKsSubformatIeeeFloat = {
+    0x00000003u, 0x0000u, 0x0010u, {0x80u, 0x00u, 0x00u, 0xAAu, 0x00u, 0x38u, 0x9Bu, 0x71u}};
 
 struct WindowSearchCtx {
     DWORD pid = 0;
@@ -274,163 +296,392 @@ void setProcessEcoQos(bool enable, bool* ioApplied) {
     }
 }
 
-class WasapiSessionHelper {
-public:
-    bool init() {
-        if (m_ole32) return m_ready;
-        m_ole32 = LoadLibraryW(L"ole32.dll");
-        if (!m_ole32) return false;
-        m_coInit = reinterpret_cast<CoInitializeExFn>(GetProcAddress(m_ole32, "CoInitializeEx"));
-        m_coUninit = reinterpret_cast<CoUninitializeFn>(GetProcAddress(m_ole32, "CoUninitialize"));
-        m_coCreate = reinterpret_cast<CoCreateInstanceFn>(GetProcAddress(m_ole32, "CoCreateInstance"));
-        if (!m_coInit || !m_coUninit || !m_coCreate) return false;
-        const HRESULT hr = m_coInit(nullptr, COINIT_MULTITHREADED);
-        if (SUCCEEDED(hr)) {
-            m_comInitByUs = true;
-            m_ready = true;
-        } else if (hr == RPC_E_CHANGED_MODE) {
-            m_ready = true;
+// ============================================================================================
+//  Transient In-Memory Audio Hooks (WASAPI IAudioRenderClient + Spatial Audio RenderStream)
+//
+//  Never calls ISimpleAudioVolume / IChannelAudioVolume, so Windows Volume Mixer and the
+//  Registry are NEVER modified. Even after a hard Task Manager kill, Alt+F4, or crash while
+//  muted, audio is completely unaffected on the next launch (including boot/splash music).
+// ============================================================================================
+using WasapiGetBufferFn = HRESULT(STDMETHODCALLTYPE*)(IAudioRenderClient*, UINT32, BYTE**);
+using WasapiReleaseBufferFn = HRESULT(STDMETHODCALLTYPE*)(IAudioRenderClient*, UINT32, DWORD);
+using SpatialGetBufferFn = HRESULT(STDMETHODCALLTYPE*)(ISpatialAudioObject*, BYTE**, UINT32*);
+using SpatialEndUpdateFn = HRESULT(STDMETHODCALLTYPE*)(ISpatialAudioObjectRenderStream*);
+
+struct VtablePatch {
+    void** slot = nullptr;
+    void* original = nullptr;
+    void* replacement = nullptr;
+};
+
+std::mutex g_audioHookMutex;
+std::vector<VtablePatch> g_audioPatches;
+bool g_audioHooksInstalled = false;
+bool g_wasapiHooked = false;
+bool g_spatialHooked = false;
+
+std::atomic<float> g_audioGain{1.0f};
+std::atomic<uint64_t> g_lastSpatialTickMs{0};
+std::atomic<uint64_t> g_wasapiHits{0};
+std::atomic<uint64_t> g_spatialHits{0};
+
+// Mix format cached during dummy IAudioClient probe for WASAPI dim scaling.
+std::atomic<uint32_t> g_wasapiBlockAlign{8};
+std::atomic<uint32_t> g_wasapiBitsPerSample{32};
+std::atomic<bool> g_wasapiIsFloat{true};
+
+WasapiGetBufferFn g_origWasapiGetBuffer = nullptr;
+WasapiReleaseBufferFn g_origWasapiReleaseBuffer = nullptr;
+SpatialGetBufferFn g_origSpatialGetBufferStatic = nullptr;
+SpatialGetBufferFn g_origSpatialGetBufferDyn = nullptr;
+SpatialEndUpdateFn g_origSpatialEndUpdate = nullptr;
+
+// Lock-free per-audio-thread buffer trackers (zero heap allocation on audio threads).
+thread_local IAudioRenderClient* t_wasapiClient = nullptr;
+thread_local BYTE* t_wasapiData = nullptr;
+thread_local UINT32 t_wasapiFrames = 0;
+
+struct SpatialPendingBuf {
+    BYTE* data;
+    UINT32 bytes;
+};
+constexpr size_t kMaxSpatialPending = 128;
+thread_local SpatialPendingBuf t_spatialBufs[kMaxSpatialPending];
+thread_local size_t t_spatialCount = 0;
+
+bool patchVtableSlot(void** slot, void* replacement, void** outOrig) {
+    if (!slot || !replacement) return false;
+    void* orig = *slot;
+    if (orig == replacement) {
+        if (outOrig) *outOrig = orig;
+        return true;
+    }
+    DWORD oldProt = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProt)) return false;
+    *slot = replacement;
+    DWORD dummy = 0;
+    VirtualProtect(slot, sizeof(void*), oldProt, &dummy);
+    g_audioPatches.push_back(VtablePatch{slot, orig, replacement});
+    if (outOrig) *outOrig = orig;
+    return true;
+}
+
+void unpatchAllVtables() {
+    for (auto it = g_audioPatches.rbegin(); it != g_audioPatches.rend(); ++it) {
+        if (!it->slot || !it->original) continue;
+        DWORD oldProt = 0;
+        if (VirtualProtect(it->slot, sizeof(void*), PAGE_READWRITE, &oldProt)) {
+            if (*it->slot == it->replacement) {
+                *it->slot = it->original;
+            }
+            DWORD dummy = 0;
+            VirtualProtect(it->slot, sizeof(void*), oldProt, &dummy);
         }
-        return m_ready;
+    }
+    g_audioPatches.clear();
+}
+
+void safeScaleWasapiBuffer(BYTE* data, UINT32 frames, float gain) {
+    if (!data || frames == 0) return;
+    const uint32_t blockAlign = g_wasapiBlockAlign.load(std::memory_order_relaxed);
+    const uint32_t bits = g_wasapiBitsPerSample.load(std::memory_order_relaxed);
+    const bool isFloat = g_wasapiIsFloat.load(std::memory_order_relaxed);
+    if (blockAlign == 0) return;
+    const size_t totalBytes = size_t(frames) * size_t(blockAlign);
+    __try {
+        if (gain <= 0.001f) {
+            std::memset(data, 0, totalBytes);
+        } else if (isFloat && bits == 32) {
+            scalePcmFloat32(reinterpret_cast<float*>(data), totalBytes / sizeof(float), gain);
+        } else if (!isFloat && bits == 16) {
+            scalePcmInt16(reinterpret_cast<int16_t*>(data), totalBytes / sizeof(int16_t), gain);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+void safeScaleSpatialBuffer(BYTE* data, UINT32 bytes, float gain) {
+    if (!data || bytes == 0) return;
+    __try {
+        if (gain <= 0.001f) {
+            std::memset(data, 0, bytes);
+        } else {
+            scalePcmFloat32(reinterpret_cast<float*>(data), bytes / sizeof(float), gain);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+HRESULT STDMETHODCALLTYPE hookedWasapiGetBuffer(IAudioRenderClient* self, UINT32 numFramesRequested, BYTE** ppData) {
+    const HRESULT hr = g_origWasapiGetBuffer(self, numFramesRequested, ppData);
+    if (SUCCEEDED(hr) && ppData && *ppData && numFramesRequested > 0) {
+        t_wasapiClient = self;
+        t_wasapiData = *ppData;
+        t_wasapiFrames = numFramesRequested;
+    } else {
+        t_wasapiClient = nullptr;
+        t_wasapiData = nullptr;
+        t_wasapiFrames = 0;
+    }
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE hookedWasapiReleaseBuffer(IAudioRenderClient* self, UINT32 numFramesWritten, DWORD dwFlags) {
+    const float gain = g_audioGain.load(std::memory_order_relaxed);
+    if (gain < 0.999f && numFramesWritten > 0 && !(dwFlags & AUDCLNT_BUFFERFLAGS_SILENT)) {
+        if (gain <= 0.001f) {
+            dwFlags |= AUDCLNT_BUFFERFLAGS_SILENT;
+            g_wasapiHits.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            // Avoid double-dimming when Windows Spatial Audio's own hook already attenuated the objects.
+            const uint64_t lastSpatial = g_lastSpatialTickMs.load(std::memory_order_relaxed);
+            const uint64_t now = GetTickCount64();
+            const bool spatialActive = (lastSpatial != 0 && now >= lastSpatial && (now - lastSpatial) < 200);
+            if (!spatialActive && t_wasapiClient == self && t_wasapiData != nullptr) {
+                const UINT32 frames = std::min(numFramesWritten, t_wasapiFrames);
+                safeScaleWasapiBuffer(t_wasapiData, frames, gain);
+                g_wasapiHits.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    }
+    t_wasapiClient = nullptr;
+    t_wasapiData = nullptr;
+    t_wasapiFrames = 0;
+    return g_origWasapiReleaseBuffer(self, numFramesWritten, dwFlags);
+}
+
+void recordSpatialBuf(BYTE* data, UINT32 len) {
+    if (!data || len == 0) return;
+    if (t_spatialCount < kMaxSpatialPending) {
+        t_spatialBufs[t_spatialCount++] = SpatialPendingBuf{data, len};
+    }
+}
+
+HRESULT STDMETHODCALLTYPE hookedSpatialGetBufferStatic(ISpatialAudioObject* self, BYTE** ppBuf, UINT32* pLen) {
+    const HRESULT hr = g_origSpatialGetBufferStatic(self, ppBuf, pLen);
+    if (SUCCEEDED(hr) && g_audioGain.load(std::memory_order_relaxed) < 0.999f && ppBuf && pLen) {
+        recordSpatialBuf(*ppBuf, *pLen);
+    }
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE hookedSpatialGetBufferDyn(ISpatialAudioObject* self, BYTE** ppBuf, UINT32* pLen) {
+    const HRESULT hr = g_origSpatialGetBufferDyn(self, ppBuf, pLen);
+    if (SUCCEEDED(hr) && g_audioGain.load(std::memory_order_relaxed) < 0.999f && ppBuf && pLen) {
+        recordSpatialBuf(*ppBuf, *pLen);
+    }
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE hookedSpatialEndUpdate(ISpatialAudioObjectRenderStream* self) {
+    const float gain = g_audioGain.load(std::memory_order_relaxed);
+    if (gain < 0.999f && t_spatialCount > 0) {
+        for (size_t i = 0; i < t_spatialCount; ++i) {
+            safeScaleSpatialBuffer(t_spatialBufs[i].data, t_spatialBufs[i].bytes, gain);
+        }
+        g_lastSpatialTickMs.store(GetTickCount64(), std::memory_order_relaxed);
+        g_spatialHits.fetch_add(1, std::memory_order_relaxed);
+    }
+    t_spatialCount = 0;
+    return g_origSpatialEndUpdate(self);
+}
+
+bool installTransientAudioHooks(BackgroundEcoController::LogFn logFn) {
+    std::lock_guard<std::mutex> lock(g_audioHookMutex);
+    if (g_audioHooksInstalled) return g_wasapiHooked || g_spatialHooked;
+
+    HMODULE ole32 = LoadLibraryW(L"ole32.dll");
+    if (!ole32) return false;
+    auto coInit = reinterpret_cast<CoInitializeExFn>(GetProcAddress(ole32, "CoInitializeEx"));
+    auto coUninit = reinterpret_cast<CoUninitializeFn>(GetProcAddress(ole32, "CoUninitialize"));
+    auto coCreate = reinterpret_cast<CoCreateInstanceFn>(GetProcAddress(ole32, "CoCreateInstance"));
+    auto coFree = reinterpret_cast<CoTaskMemFreeFn>(GetProcAddress(ole32, "CoTaskMemFree"));
+    if (!coInit || !coUninit || !coCreate || !coFree) {
+        FreeLibrary(ole32);
+        return false;
     }
 
-    void restoreAll() {
-        for (SavedAudioSession& s : m_saved) {
-            if (!s.vol) continue;
-            if (s.changedMute) {
-                s.vol->SetMute(FALSE, nullptr);
-            }
-            if (s.changedVol) {
-                s.vol->SetMasterVolume(s.origVol, nullptr);
-            }
-            s.vol->Release();
-            s.vol = nullptr;
-        }
-        m_saved.clear();
+    const HRESULT comHr = coInit(nullptr, COINIT_MULTITHREADED);
+    const bool comInitByUs = SUCCEEDED(comHr);
+    if (FAILED(comHr) && comHr != RPC_E_CHANGED_MODE) {
+        FreeLibrary(ole32);
+        return false;
     }
 
-    void apply(EcoAudioMode mode, int dimPercent, bool incremental = false) {
-        if (!incremental) restoreAll();
-        if (mode == EcoAudioMode::None) return;
-        if (!init() || !m_coCreate) return;
+    void** wasapiVtbl = nullptr;
+    void** spatialStreamVtbl = nullptr;
+    void** spatialObjStaticVtbl = nullptr;
+    void** spatialObjDynVtbl = nullptr;
 
-        IMMDeviceEnumerator* devEnum = nullptr;
-        HRESULT hr = m_coCreate(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&devEnum));
-        if (FAILED(hr) || !devEnum) return;
-
+    IMMDeviceEnumerator* devEnum = nullptr;
+    if (SUCCEEDED(coCreate(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                           __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&devEnum))) && devEnum) {
         IMMDevice* device = nullptr;
-        hr = devEnum->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-        devEnum->Release();
-        if (FAILED(hr) || !device) return;
+        if (SUCCEEDED(devEnum->GetDefaultAudioEndpoint(eRender, eConsole, &device)) && device) {
+            // 1. Probe IAudioRenderClient COM vtable (standard WASAPI; NOPERSIST leaves zero registry trace).
+            IAudioClient* ac = nullptr;
+            if (SUCCEEDED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                           reinterpret_cast<void**>(&ac))) && ac) {
+                WAVEFORMATEX* wf = nullptr;
+                if (SUCCEEDED(ac->GetMixFormat(&wf)) && wf) {
+                    bool isFloat = (wf->wFormatTag == WAVE_FORMAT_IEEE_FLOAT);
+                    if (wf->wFormatTag == WAVE_FORMAT_EXTENSIBLE && wf->cbSize >= 22) {
+                        const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wf);
+                        isFloat = (std::memcmp(&ext->SubFormat, &kKsSubformatIeeeFloat, sizeof(GUID)) == 0);
+                    }
+                    g_wasapiBlockAlign.store(wf->nBlockAlign, std::memory_order_relaxed);
+                    g_wasapiBitsPerSample.store(wf->wBitsPerSample, std::memory_order_relaxed);
+                    g_wasapiIsFloat.store(isFloat, std::memory_order_relaxed);
 
-        IAudioSessionManager2* mgr = nullptr;
-        hr = device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                              reinterpret_cast<void**>(&mgr));
-        device->Release();
-        if (FAILED(hr) || !mgr) return;
-
-        IAudioSessionEnumerator* sessEnum = nullptr;
-        hr = mgr->GetSessionEnumerator(&sessEnum);
-        mgr->Release();
-        if (FAILED(hr) || !sessEnum) return;
-
-        int count = 0;
-        const DWORD myPid = GetCurrentProcessId();
-        const float factor = float(std::clamp(dimPercent, 0, 100)) / 100.0f;
-
-        if (SUCCEEDED(sessEnum->GetCount(&count))) {
-            for (int i = 0; i < count; ++i) {
-                IAudioSessionControl* ctrl = nullptr;
-                if (FAILED(sessEnum->GetSession(i, &ctrl)) || !ctrl) continue;
-
-                IAudioSessionControl2* ctrl2 = nullptr;
-                if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2),
-                                                   reinterpret_cast<void**>(&ctrl2))) && ctrl2) {
-                    DWORD spid = 0;
-                    if (SUCCEEDED(ctrl2->GetProcessId(&spid)) && spid == myPid) {
-                        ISimpleAudioVolume* vol = nullptr;
-                        if (SUCCEEDED(ctrl->QueryInterface(__uuidof(ISimpleAudioVolume),
-                                                           reinterpret_cast<void**>(&vol))) && vol) {
-                            uintptr_t identity = reinterpret_cast<uintptr_t>(vol);
-                            IUnknown* unk = nullptr;
-                            if (SUCCEEDED(vol->QueryInterface(__uuidof(IUnknown),
-                                                              reinterpret_cast<void**>(&unk))) && unk) {
-                                identity = reinterpret_cast<uintptr_t>(unk);
-                                unk->Release();
-                            }
-                            bool alreadyTracked = false;
-                            if (incremental) {
-                                for (const SavedAudioSession& existing : m_saved) {
-                                    if (existing.identity == identity) {
-                                        alreadyTracked = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (!alreadyTracked) {
-                                BOOL wasMuted = FALSE;
-                                float origVol = 1.0f;
-                                const bool gotMute = SUCCEEDED(vol->GetMute(&wasMuted));
-                                const bool gotVol = SUCCEEDED(vol->GetMasterVolume(&origVol));
-                                if (gotMute && wasMuted == FALSE) {
-                                    SavedAudioSession rec{};
-                                    rec.vol = vol;
-                                    rec.identity = identity;
-                                    rec.origVol = gotVol ? origVol : 1.0f;
-                                    if (mode == EcoAudioMode::Mute) {
-                                        if (SUCCEEDED(vol->SetMute(TRUE, nullptr))) {
-                                            rec.changedMute = true;
-                                            m_saved.push_back(rec);
-                                            vol = nullptr;  // ownership transferred
-                                        }
-                                    } else if (mode == EcoAudioMode::Dim && gotVol) {
-                                        const float target = std::clamp(origVol * factor, 0.0f, 1.0f);
-                                        if (std::fabs(target - origVol) > 0.005f &&
-                                            SUCCEEDED(vol->SetMasterVolume(target, nullptr))) {
-                                            rec.changedVol = true;
-                                            m_saved.push_back(rec);
-                                            vol = nullptr;
-                                        }
-                                    }
-                                }
-                            }
-                            if (vol) vol->Release();
+                    if (SUCCEEDED(ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_NOPERSIST,
+                                                 100000, 0, wf, nullptr))) {
+                        IAudioRenderClient* rc = nullptr;
+                        if (SUCCEEDED(ac->GetService(__uuidof(IAudioRenderClient),
+                                                     reinterpret_cast<void**>(&rc))) && rc) {
+                            wasapiVtbl = *reinterpret_cast<void***>(rc);
+                            rc->Release();
                         }
                     }
-                    ctrl2->Release();
+                    coFree(wf);
                 }
-                ctrl->Release();
+                ac->Release();
+            }
+
+            // 2. Probe ISpatialAudioObjectRenderStream + ISpatialAudioObject COM vtables (GTA VI spatial output).
+            ISpatialAudioClient* sac = nullptr;
+            if (SUCCEEDED(device->Activate(__uuidof(ISpatialAudioClient), CLSCTX_ALL, nullptr,
+                                           reinterpret_cast<void**>(&sac))) && sac) {
+                IAudioFormatEnumerator* fmtEnum = nullptr;
+                if (SUCCEEDED(sac->GetSupportedAudioObjectFormatEnumerator(&fmtEnum)) && fmtEnum) {
+                    UINT32 fmtCount = 0;
+                    WAVEFORMATEX* objFmt = nullptr;
+                    if (SUCCEEDED(fmtEnum->GetCount(&fmtCount)) && fmtCount > 0 &&
+                        SUCCEEDED(fmtEnum->GetFormat(0, &objFmt)) && objFmt) {
+                        UINT32 maxDyn = 0;
+                        sac->GetMaxDynamicObjectCount(&maxDyn);
+                        HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                        if (ev) {
+                            SpatialAudioObjectRenderStreamActivationParams ap{};
+                            ap.ObjectFormat = objFmt;
+                            ap.StaticObjectTypeMask = AudioObjectType_FrontLeft;
+                            ap.MinDynamicObjectCount = 0;
+                            ap.MaxDynamicObjectCount = (maxDyn > 0) ? 1u : 0u;
+                            ap.Category = AudioCategory_GameEffects;
+                            ap.EventHandle = ev;
+                            ap.NotifyObject = nullptr;
+
+                            PROPVARIANT pv{};
+                            pv.vt = VT_BLOB;
+                            pv.blob.cbSize = sizeof(ap);
+                            pv.blob.pBlobData = reinterpret_cast<BYTE*>(&ap);
+
+                            ISpatialAudioObjectRenderStream* stream = nullptr;
+                            if (SUCCEEDED(sac->ActivateSpatialAudioStream(
+                                    &pv, __uuidof(ISpatialAudioObjectRenderStream),
+                                    reinterpret_cast<void**>(&stream))) && stream) {
+                                spatialStreamVtbl = *reinterpret_cast<void***>(stream);
+                                if (SUCCEEDED(stream->Start())) {
+                                    UINT32 availDyn = 0, frameCnt = 0;
+                                    if (SUCCEEDED(stream->BeginUpdatingAudioObjects(&availDyn, &frameCnt))) {
+                                        ISpatialAudioObject* sObj = nullptr;
+                                        if (SUCCEEDED(stream->ActivateSpatialAudioObject(
+                                                AudioObjectType_FrontLeft, &sObj)) && sObj) {
+                                            spatialObjStaticVtbl = *reinterpret_cast<void***>(sObj);
+                                            sObj->SetEndOfStream(0);
+                                            sObj->Release();
+                                        }
+                                        if (availDyn > 0) {
+                                            ISpatialAudioObject* dObj = nullptr;
+                                            if (SUCCEEDED(stream->ActivateSpatialAudioObject(
+                                                    AudioObjectType_Dynamic, &dObj)) && dObj) {
+                                                spatialObjDynVtbl = *reinterpret_cast<void***>(dObj);
+                                                dObj->SetEndOfStream(0);
+                                                dObj->Release();
+                                            }
+                                        }
+                                        stream->EndUpdatingAudioObjects();
+                                    }
+                                    stream->Stop();
+                                }
+                                stream->Release();
+                            }
+                            CloseHandle(ev);
+                        }
+                    }
+                    fmtEnum->Release();
+                }
+                sac->Release();
+            }
+
+            device->Release();
+        }
+        devEnum->Release();
+    }
+
+    // Patch COM vtables AFTER releasing our dummy instances so probes never invoke our hooks.
+    if (wasapiVtbl) {
+        void* origGet = nullptr;
+        void* origRel = nullptr;
+        if (patchVtableSlot(&wasapiVtbl[3], reinterpret_cast<void*>(&hookedWasapiGetBuffer), &origGet) &&
+            patchVtableSlot(&wasapiVtbl[4], reinterpret_cast<void*>(&hookedWasapiReleaseBuffer), &origRel)) {
+            g_origWasapiGetBuffer = reinterpret_cast<WasapiGetBufferFn>(origGet);
+            g_origWasapiReleaseBuffer = reinterpret_cast<WasapiReleaseBufferFn>(origRel);
+            g_wasapiHooked = true;
+        }
+    }
+    if (spatialStreamVtbl && spatialObjStaticVtbl) {
+        void* origEnd = nullptr;
+        void* origGetS = nullptr;
+        if (patchVtableSlot(&spatialStreamVtbl[9], reinterpret_cast<void*>(&hookedSpatialEndUpdate), &origEnd) &&
+            patchVtableSlot(&spatialObjStaticVtbl[3], reinterpret_cast<void*>(&hookedSpatialGetBufferStatic), &origGetS)) {
+            g_origSpatialEndUpdate = reinterpret_cast<SpatialEndUpdateFn>(origEnd);
+            g_origSpatialGetBufferStatic = reinterpret_cast<SpatialGetBufferFn>(origGetS);
+            g_spatialHooked = true;
+            if (spatialObjDynVtbl && spatialObjDynVtbl != spatialObjStaticVtbl) {
+                void* origGetD = nullptr;
+                if (patchVtableSlot(&spatialObjDynVtbl[3], reinterpret_cast<void*>(&hookedSpatialGetBufferDyn), &origGetD)) {
+                    g_origSpatialGetBufferDyn = reinterpret_cast<SpatialGetBufferFn>(origGetD);
+                }
             }
         }
-        sessEnum->Release();
     }
 
-    void shutdown() {
-        restoreAll();
-        if (m_comInitByUs && m_coUninit) {
-            m_coUninit();
-            m_comInitByUs = false;
-        }
-        m_ready = false;
-        if (m_ole32) {
-            FreeLibrary(m_ole32);
-            m_ole32 = nullptr;
-        }
-        m_coInit = nullptr;
-        m_coUninit = nullptr;
-        m_coCreate = nullptr;
-    }
+    if (comInitByUs) coUninit();
+    FreeLibrary(ole32);
 
-private:
-    HMODULE m_ole32 = nullptr;
-    CoInitializeExFn m_coInit = nullptr;
-    CoUninitializeFn m_coUninit = nullptr;
-    CoCreateInstanceFn m_coCreate = nullptr;
-    bool m_comInitByUs = false;
-    bool m_ready = false;
-    std::vector<SavedAudioSession> m_saved;
-};
+    g_audioHooksInstalled = (g_wasapiHooked || g_spatialHooked);
+    if (logFn) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf,
+                      "Background Eco: transient audio hooks ready (wasapi=%d spatial=%d, Volume Mixer untouched)",
+                      g_wasapiHooked ? 1 : 0, g_spatialHooked ? 1 : 0);
+        logFn(buf);
+    }
+    return g_audioHooksInstalled;
+}
+
+void uninstallTransientAudioHooks(bool restoreVtables) {
+    g_audioGain.store(1.0f, std::memory_order_release);
+    if (!restoreVtables) return;
+    std::lock_guard<std::mutex> lock(g_audioHookMutex);
+    unpatchAllVtables();
+    g_audioHooksInstalled = false;
+    g_wasapiHooked = false;
+    g_spatialHooked = false;
+}
+
+void applyTransientAudioGain(bool ecoActive, EcoAudioMode mode, int dimPercent) {
+    if (!ecoActive || mode == EcoAudioMode::None) {
+        g_audioGain.store(1.0f, std::memory_order_release);
+        return;
+    }
+    if (mode == EcoAudioMode::Mute) {
+        g_audioGain.store(0.0f, std::memory_order_release);
+        return;
+    }
+    const float factor = float(std::clamp(dimPercent, 0, 100)) / 100.0f;
+    g_audioGain.store(factor, std::memory_order_release);
+}
 
 std::mutex g_ecoMutex;
 BackgroundEcoConfig g_ecoCfg{};
@@ -440,6 +691,7 @@ std::atomic<bool> g_ecoActive{false};
 std::atomic<bool> g_ecoWantLowerPrio{false};
 std::atomic<bool> g_ecoWantPause{false};
 std::atomic<bool> g_ecoStopThread{false};
+HANDLE g_ecoStopEvent = nullptr;
 std::thread g_ecoThread;
 
 int64_t g_qpcFreq = 0;
@@ -470,12 +722,19 @@ void BackgroundEcoController::setCallbacks(LogFn logFn, StateChangeFn stateFn) {
 
 void BackgroundEcoController::startWatcherLocked() {
     if (g_ecoThread.joinable()) return;
+    if (!g_ecoStopEvent) {
+        g_ecoStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    } else {
+        ResetEvent(g_ecoStopEvent);
+    }
     g_ecoStopThread.store(false, std::memory_order_release);
     g_ecoThread = std::thread([this]() { watcherLoop(); });
 }
 
 void BackgroundEcoController::stopWatcher(bool allowJoin) {
+    g_audioGain.store(1.0f, std::memory_order_release);
     g_ecoStopThread.store(true, std::memory_order_release);
+    if (g_ecoStopEvent) SetEvent(g_ecoStopEvent);
     std::thread toJoin;
     {
         std::lock_guard<std::mutex> lock(g_ecoMutex);
@@ -487,6 +746,10 @@ void BackgroundEcoController::stopWatcher(bool allowJoin) {
         } else {
             toJoin.join();
         }
+    }
+    if (allowJoin && g_ecoStopEvent) {
+        CloseHandle(g_ecoStopEvent);
+        g_ecoStopEvent = nullptr;
     }
     g_ecoActive.store(false, std::memory_order_release);
     g_ecoWantLowerPrio.store(false, std::memory_order_release);
@@ -516,6 +779,7 @@ void BackgroundEcoController::configure(bool enabled, const BackgroundEcoConfig&
 void BackgroundEcoController::shutdown(bool allowJoin) {
     g_ecoEnabled.store(false, std::memory_order_release);
     stopWatcher(allowJoin);
+    uninstallTransientAudioHooks(allowJoin);
 }
 
 bool BackgroundEcoController::isEnabled() const {
@@ -536,28 +800,34 @@ bool BackgroundEcoController::wantsWorldPause() const {
 
 void BackgroundEcoController::watcherLoop() {
     BackgroundEcoFocusState focusState;
-    WasapiSessionHelper audio;
     bool ecoQosApplied = false;
     bool prevEco = false;
+    bool loggedFirstAudioHit = false;
     uint32_t appliedGen = 0;
     const DWORD myPid = GetCurrentProcessId();
     HWND cachedMainHwnd = nullptr;
     uint64_t nextHwndRefreshMs = 0;
-    uint64_t nextAudioRescanMs = 0;
+    uint64_t nextAudioHookTryMs = 0;
 
     while (!g_ecoStopThread.load(std::memory_order_acquire) &&
            g_ecoEnabled.load(std::memory_order_acquire)) {
         BackgroundEcoConfig cfg{};
         uint32_t cfgGen = 0;
+        LogFn logFn = nullptr;
         StateChangeFn stateFn = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_ecoMutex);
             cfg = g_ecoCfg;
             cfgGen = g_ecoCfgGen;
+            logFn = m_logFn;
             stateFn = m_stateFn;
         }
 
         const uint64_t nowMs = GetTickCount64();
+        if (cfg.audioMode != EcoAudioMode::None && !g_audioHooksInstalled && nowMs >= nextAudioHookTryMs) {
+            nextAudioHookTryMs = nowMs + 5000;
+            installTransientAudioHooks(logFn);
+        }
         if (!cachedMainHwnd || !IsWindow(cachedMainHwnd) || nowMs >= nextHwndRefreshMs) {
             cachedMainHwnd = findProcessMainWindow(myPid);
             nextHwndRefreshMs = nowMs + 1000;
@@ -580,29 +850,36 @@ void BackgroundEcoController::watcherLoop() {
             g_ecoWantLowerPrio.store(ecoNow && cfg.lowerCpuPriority, std::memory_order_release);
             g_ecoWantPause.store(ecoNow && cfg.autoPause, std::memory_order_release);
 
-            if (ecoNow) {
-                audio.apply(cfg.audioMode, cfg.dimVolumePercent, false);
-                nextAudioRescanMs = nowMs + 2000;
-                setProcessEcoQos(cfg.ecoQos, &ecoQosApplied);
-            } else {
-                audio.restoreAll();
-                nextAudioRescanMs = 0;
-                setProcessEcoQos(false, &ecoQosApplied);
-            }
+            applyTransientAudioGain(ecoNow, cfg.audioMode, cfg.dimVolumePercent);
+            setProcessEcoQos(ecoNow && cfg.ecoQos, &ecoQosApplied);
             if (stateFn) {
                 stateFn(ecoNow, ecoNow && cfg.lowerCpuPriority);
             }
-        } else if (ecoNow && cfg.audioMode != EcoAudioMode::None && nowMs >= nextAudioRescanMs) {
-            // Catch audio sessions created while already unfocused (e.g. tabbed out during boot or audio output switch).
-            nextAudioRescanMs = nowMs + 2000;
-            audio.apply(cfg.audioMode, cfg.dimVolumePercent, true);
         }
 
-        Sleep(50);
+        if (!loggedFirstAudioHit && logFn) {
+            const uint64_t wHits = g_wasapiHits.load(std::memory_order_relaxed);
+            const uint64_t sHits = g_spatialHits.load(std::memory_order_relaxed);
+            if (wHits > 0 || sHits > 0) {
+                loggedFirstAudioHit = true;
+                char buf[144];
+                std::snprintf(buf, sizeof buf,
+                              "Background Eco: transient audio active (wasapi_hits=%llu spatial_hits=%llu)",
+                              static_cast<unsigned long long>(wHits),
+                              static_cast<unsigned long long>(sHits));
+                logFn(buf);
+            }
+        }
+
+        if (g_ecoStopEvent) {
+            WaitForSingleObject(g_ecoStopEvent, 50);
+        } else {
+            Sleep(50);
+        }
     }
 
-    // Guaranteed clean restoration on disable or plugin unload.
-    audio.shutdown();
+    // Guaranteed clean pass-through on disable or plugin unload.
+    g_audioGain.store(1.0f, std::memory_order_release);
     setProcessEcoQos(false, &ecoQosApplied);
     const bool hadEco = g_ecoActive.exchange(false, std::memory_order_acq_rel);
     g_ecoWantLowerPrio.store(false, std::memory_order_release);
