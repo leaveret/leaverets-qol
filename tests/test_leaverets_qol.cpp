@@ -8,12 +8,14 @@
 #include "keys.h"
 #include "map_zoom.h"
 #include "marker_store.h"
+#include "responsive_minimap.h"
 #include "text_input.h"
 #include "ttpf.h"
 
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -738,6 +740,7 @@ void testUpdateCheckerAndSemVer() {
     assert(oldMc.general.checkForUpdates == true);
     assert(oldMc.features.unlimitedMapZoom == false);
     assert(oldMc.features.backgroundEco == true);
+    assert(oldMc.features.responsiveMinimap == true);
 
     // Commented serializers for all 3 feature configs round-trip cleanly with missingKeys=false.
     MapMarkersConfig mmc;
@@ -782,6 +785,65 @@ void testUpdateCheckerAndSemVer() {
     std::printf("[PASS] testUpdateCheckerAndSemVer\n");
 }
 
+void testResponsiveMinimapConfigAndMath() {
+    const ModPaths paths = ModPaths::fromBaseDir("C:\\Game\\plugins\\", '\\');
+    assert(paths.responsiveMinimapConfigPath == "C:\\Game\\plugins\\LeaveretsQoL\\responsive_minimap\\config.json");
+
+    MainConfig mc;
+    assert(mc.features.responsiveMinimap == true);
+    mc.features.responsiveMinimap = false;
+    MainConfig mc2;
+    assert(mc2.deserialize(mc.serialize()));
+    assert(mc2.features.responsiveMinimap == false);
+
+    // ResponsiveMinimapConfig defaults, commented serialization, clamping, and bare-JSON upgrade.
+    ResponsiveMinimapConfig def{};
+    assert(std::fabs(def.responsiveness - 0.75f) < 1e-5f);
+    const std::string ser = def.serialize();
+    assert(ser.find("//") != std::string::npos);
+    ResponsiveMinimapConfig rt{};
+    bool miss = true;
+    assert(rt.deserialize(ser, nullptr, &miss) && !miss);
+    assert(std::fabs(rt.responsiveness - 0.75f) < 1e-5f);
+
+    ResponsiveMinimapConfig clamped{};
+    bool bareMiss = false;
+    assert(clamped.deserialize(R"({"responsiveness": 2.5})", nullptr, &bareMiss) && bareMiss);
+    assert(clamped.responsiveness == 1.0f);
+    assert(clamped.deserialize(R"({"responsiveness": -1.0})"));
+    assert(clamped.responsiveness == 0.0f);
+    assert(sanitizeMinimapResponsiveness(std::nanf("")) == kDefaultMinimapResponsiveness);
+
+    // Spring tuning math:
+    // - Stock (0.0) passes stock spring/damping through untouched.
+    const auto stock = computeResponsiveSpringParams(40.0f, 1.4f, 0.0f);
+    assert(stock.springConstant == 40.0f && stock.dampingRatio == 1.4f);
+
+    // - Already-instant snap from game (stockSpring == 0.0) stays 0.0 untouched.
+    const auto gameSnap = computeResponsiveSpringParams(0.0f, 1.0f, 0.75f);
+    assert(gameSnap.springConstant == 0.0f && gameSnap.dampingRatio == 1.0f);
+
+    // - Default (0.75) scales spring constant by 100^0.75 (~31.62x) and blends damping toward 1.0.
+    const auto snappy = computeResponsiveSpringParams(40.0f, 1.4f, 0.75f);
+    assert(snappy.springConstant > 1200.0f && snappy.springConstant < 1300.0f);
+    assert(std::fabs(snappy.dampingRatio - 1.1f) < 1e-4f);
+
+    // - Instant (1.0) sets springConstant = 0.0f (native RAGE instant snap path).
+    const auto instant = computeResponsiveSpringParams(40.0f, 1.4f, 1.0f);
+    assert(instant.springConstant == 0.0f);
+
+    // Signature and rel32 call encoder checks.
+    assert(matchesMinimapSpringSignature(kMinimapSpringSignature.data(), kMinimapSpringSignature.size()));
+    uint8_t badSig[22] = {};
+    assert(!matchesMinimapSpringSignature(badSig, sizeof badSig));
+
+    uint8_t call5[5] = {};
+    assert(encodeRel32Call5(call5, 0x140A82304ull, 0x14548EE10ull));
+    assert(std::memcmp(call5, kMinimapSpringOrigCall.data(), 5) == 0);
+    assert(!encodeRel32Call5(call5, 0x140A82304ull, 0x240A82304ull));  // +4 GB out of rel32 range
+    std::printf("[PASS] testResponsiveMinimapConfigAndMath\n");
+}
+
 }  // namespace
 
 int main() {
@@ -794,6 +856,7 @@ int main() {
     testBlipPreviewAndTtpfHash();
     testBackgroundEcoConfigAndPacing();
     testUpdateCheckerAndSemVer();
+    testResponsiveMinimapConfigAndMath();
     std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
     return 0;
 }

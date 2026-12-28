@@ -60,6 +60,7 @@ JsonValue MainConfig::toJson() const {
     feat.set("default_2d_map", JsonValue::makeBool(features.default2DMap));
     feat.set("above_normal_priority", JsonValue::makeBool(features.aboveNormalPriority));
     feat.set("background_eco", JsonValue::makeBool(features.backgroundEco));
+    feat.set("responsive_minimap", JsonValue::makeBool(features.responsiveMinimap));
     root.set("features", std::move(feat));
     return root;
 }
@@ -95,11 +96,13 @@ bool MainConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMis
         checkKey(feat, "default_2d_map");
         checkKey(feat, "above_normal_priority");
         checkKey(feat, "background_eco");
+        checkKey(feat, "responsive_minimap");
         features.customMarkers = feat->getBool("custom_markers", features.customMarkers);
         features.unlimitedMapZoom = feat->getBool("unlimited_map_zoom", features.unlimitedMapZoom);
         features.default2DMap = feat->getBool("default_2d_map", features.default2DMap);
         features.aboveNormalPriority = feat->getBool("above_normal_priority", features.aboveNormalPriority);
         features.backgroundEco = feat->getBool("background_eco", features.backgroundEco);
+        features.responsiveMinimap = feat->getBool("responsive_minimap", features.responsiveMinimap);
     } else {
         missing = true;
     }
@@ -132,7 +135,9 @@ std::string MainConfig::serialize() const {
         << "    // Raise active game/host CPU priority to Above Normal (never downgrades High/Realtime).\n"
         << "    \"above_normal_priority\": " << b(features.aboveNormalPriority) << ",\n"
         << "    // Cut FPS/CPU load and mute/dim audio in memory while Alt-Tabbed out (live toggleable).\n"
-        << "    \"background_eco\": " << b(features.backgroundEco) << "\n"
+        << "    \"background_eco\": " << b(features.backgroundEco) << ",\n"
+        << "    // Speed up minimap rotation to match camera turns (configurable 0.0 stock to 1.0 instant).\n"
+        << "    \"responsive_minimap\": " << b(features.responsiveMinimap) << "\n"
         << "  }\n"
         << "}\n";
     return out.str();
@@ -457,6 +462,8 @@ ModPaths ModPaths::fromBaseDir(const std::string& baseDir, char sep) {
     p.mapZoomConfigPath = p.mapZoomDir + "config.json";
     p.bgEcoDir = p.rootDir + "background_eco" + sep;
     p.bgEcoConfigPath = p.bgEcoDir + "config.json";
+    p.responsiveMinimapDir = p.rootDir + "responsive_minimap" + sep;
+    p.responsiveMinimapConfigPath = p.responsiveMinimapDir + "config.json";
     return p;
 }
 

@@ -8,6 +8,7 @@
 //   LeaveretsQoL\custom_markers\colors.txt           (supported color ID & #RRGGBB hex reference table)
 //   LeaveretsQoL\unlimited_map_zoom\config.json      (Unlimited Map Zoom In/Out settings)
 //   LeaveretsQoL\background_eco\config.json          (Alt-Tab Background Eco Mode settings)
+//   LeaveretsQoL\responsive_minimap\config.json      (Responsive Minimap Rotation settings)
 #define NOMINMAX
 #include <windows.h>
 
@@ -21,6 +22,7 @@
 #include "keys.h"
 #include "map_zoom.h"
 #include "marker_store.h"
+#include "responsive_minimap.h"
 #include "text_input.h"
 #include "update_checker.h"
 
@@ -171,10 +173,12 @@ lqol::MainConfig g_mainCfg;
 lqol::MapMarkersConfig g_markersCfg;
 lqol::MapZoomConfig g_mapZoomCfg;
 lqol::BackgroundEcoConfig g_bgEcoCfg;
+lqol::ResponsiveMinimapConfig g_respMinimapCfg;
 lqol::ModPaths g_paths;
 std::string g_markersDataPath;
 lqol::MarkerManager g_markers;
 lqol::MapZoomPatcher g_mapZoom;
+lqol::ResponsiveMinimapPatcher g_respMinimap;
 lqol::BackgroundEcoController g_bgEco;
 lqol::UpdateChecker g_updateChecker;
 lqol::TextInputOverlay g_textInput;
@@ -189,11 +193,13 @@ uint64_t g_lastMarkersCfgWriteTime = 0;
 uint64_t g_lastMarkersDataWriteTime = 0;
 uint64_t g_lastMapZoomCfgWriteTime = 0;
 uint64_t g_lastBgEcoCfgWriteTime = 0;
+uint64_t g_lastRespMinimapCfgWriteTime = 0;
 
 std::atomic<bool> g_bootRecorded{false};
 std::atomic<bool> g_bootCustomMarkers{false};
 std::atomic<bool> g_bootUnlimitedMapZoom{false};
 std::atomic<bool> g_bootDefault2DMap{false};
+std::atomic<bool> g_bootResponsiveMinimap{false};
 
 std::atomic<bool> g_wantPinOrRemove{false};
 std::atomic<bool> g_wantCycleColor{false};
@@ -922,17 +928,23 @@ void loadOrCreateMainConfig(bool isReload) {
         g_mapZoom.syncDefault2DFlag();
         lqol::BackgroundEcoConfig ecoSnap{};
         lqol::MapZoomLimits zlim{};
+        lqol::ResponsiveMinimapConfig rmSnap{};
         bool zEn = false;
+        bool rmEn = false;
         {
             std::lock_guard<std::mutex> lock(g_cfgMutex);
             zEn = (!bootRec || g_bootUnlimitedMapZoom.load(std::memory_order_acquire)) &&
                   g_mainCfg.features.unlimitedMapZoom;
+            rmEn = (!bootRec || g_bootResponsiveMinimap.load(std::memory_order_acquire)) &&
+                   g_mainCfg.features.responsiveMinimap;
             zlim = g_mapZoomCfg.toLimits();
+            rmSnap = g_respMinimapCfg;
             ecoSnap = g_bgEcoCfg;
         }
         g_bgEco.configure(next.features.backgroundEco, ecoSnap);
         applyProcessPriority(next.features.aboveNormalPriority);
         g_mapZoom.applySettings(zEn, zlim);
+        g_respMinimap.applySettings(rmEn, rmSnap);
 
         std::string needRestart;
         auto addNeed = [&](const char* name) {
@@ -948,6 +960,9 @@ void loadOrCreateMainConfig(bool isReload) {
             }
             if (!g_bootDefault2DMap.load(std::memory_order_acquire) && next.features.default2DMap) {
                 addNeed("default_2d_map");
+            }
+            if (!g_bootResponsiveMinimap.load(std::memory_order_acquire) && next.features.responsiveMinimap) {
+                addNeed("responsive_minimap");
             }
         }
         if (!needRestart.empty()) {
@@ -1035,6 +1050,45 @@ void loadOrCreateBgEcoConfig(bool isReload) {
     if (isReload) {
         logMsg("Reloaded LeaveretsQoL\\background_eco\\config.json");
         toast("leaveret's QoL: Background Eco config reloaded");
+    }
+}
+
+void loadOrCreateResponsiveMinimapConfig(bool isReload) {
+    ensureDirExists(g_paths.rootDir);
+    ensureDirExists(g_paths.responsiveMinimapDir);
+    lqol::ResponsiveMinimapConfig next{};
+    std::string err;
+    bool missingKeys = false;
+    if (next.loadFromFile(g_paths.responsiveMinimapConfigPath, &err, &missingKeys)) {
+        if (!err.empty()) logMsg("responsive_minimap config warning: " + err);
+        if (missingKeys && next.saveToFile(g_paths.responsiveMinimapConfigPath)) {
+            logMsg("Added new default option(s) to " + g_paths.responsiveMinimapConfigPath);
+        }
+    } else {
+        if (isReload) {
+            logMsg("responsive_minimap config reload failed (" + err + "), keeping previous");
+            toast("leaveret's QoL: responsive_minimap\\config.json parse error");
+            return;
+        }
+        if (next.saveToFile(g_paths.responsiveMinimapConfigPath)) {
+            logMsg("Created default responsive minimap config at " + g_paths.responsiveMinimapConfigPath);
+        } else {
+            logMsg("Could not write default responsive minimap config at " + g_paths.responsiveMinimapConfigPath);
+        }
+    }
+    g_lastRespMinimapCfgWriteTime = fileWriteTime(g_paths.responsiveMinimapConfigPath);
+    const bool bootRec = g_bootRecorded.load(std::memory_order_acquire);
+    bool rmEn = false;
+    {
+        std::lock_guard<std::mutex> lock(g_cfgMutex);
+        g_respMinimapCfg = next;
+        rmEn = (!bootRec || g_bootResponsiveMinimap.load(std::memory_order_acquire)) &&
+               g_mainCfg.features.responsiveMinimap;
+    }
+    g_respMinimap.applySettings(rmEn, next);
+    if (isReload) {
+        logMsg("Reloaded LeaveretsQoL\\responsive_minimap\\config.json");
+        toast("leaveret's QoL: Responsive Minimap config reloaded");
     }
 }
 
@@ -1182,19 +1236,23 @@ void scriptMain() {
     bool bootCustomMarkers = false;
     bool bootUnlimitedZoom = false;
     bool bootDefault2D = false;
+    bool bootResponsiveMinimap = false;
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         bootCustomMarkers = g_mainCfg.features.customMarkers;
         bootUnlimitedZoom = g_mainCfg.features.unlimitedMapZoom;
         bootDefault2D = g_mainCfg.features.default2DMap;
+        bootResponsiveMinimap = g_mainCfg.features.responsiveMinimap;
     }
     g_bootCustomMarkers.store(bootCustomMarkers, std::memory_order_release);
     g_bootUnlimitedMapZoom.store(bootUnlimitedZoom, std::memory_order_release);
     g_bootDefault2DMap.store(bootDefault2D, std::memory_order_release);
+    g_bootResponsiveMinimap.store(bootResponsiveMinimap, std::memory_order_release);
     g_bootRecorded.store(true, std::memory_order_release);
 
     loadOrCreateMarkersConfig(false);
     loadOrCreateMapZoomConfig(false);
+    loadOrCreateResponsiveMinimapConfig(false);
     g_bgEco.setCallbacks(&logMsg, &onBackgroundEcoStateChanged);
     loadOrCreateBgEcoConfig(false);
     g_toasts.init();
@@ -1248,6 +1306,17 @@ void scriptMain() {
         logMsg("Unlimited Map Zoom & default_2d_map: disabled at startup (zero hooks/patches installed)");
     }
 
+    if (bootResponsiveMinimap) {
+        std::string rmStatus;
+        if (g_respMinimap.install(gameBase, &rmStatus)) {
+            logMsg("Responsive Minimap: " + rmStatus);
+        } else {
+            logMsg("Responsive Minimap inactive: " + rmStatus);
+        }
+    } else {
+        logMsg("Responsive Minimap: disabled at startup (zero hooks/patches installed)");
+    }
+
     uint64_t nextSyncMs = 0;
     uint64_t nextVisCheckMs = 0;
     uint64_t nextConfigCheckMs = GetTickCount64() + 1500;
@@ -1263,6 +1332,7 @@ void scriptMain() {
             g_bgEco.shutdown(true);
             applyProcessPriority(false, true);
             g_textInput.shutdown();
+            g_respMinimap.uninstall();
             g_mapZoom.uninstall();
             g_markers.cleanupLiveBlips(backend);
             backend.releaseGameUiResources();
@@ -1288,6 +1358,10 @@ void scriptMain() {
         std::string zoomSeenMsg;
         if (g_mapZoom.takeCameraSeenLog(&zoomSeenMsg)) {
             logMsg(zoomSeenMsg);
+        }
+        std::string rmSeenMsg;
+        if (g_respMinimap.takeSpringSeenLog(&rmSeenMsg)) {
+            logMsg(rmSeenMsg);
         }
 
         lqol::MainConfig mainSnap;
@@ -1457,6 +1531,10 @@ void scriptMain() {
             if (ewt != 0 && ewt != g_lastBgEcoCfgWriteTime) {
                 loadOrCreateBgEcoConfig(true);
             }
+            const uint64_t rwt = fileWriteTime(g_paths.responsiveMinimapConfigPath);
+            if (rwt != 0 && rwt != g_lastRespMinimapCfgWriteTime) {
+                loadOrCreateResponsiveMinimapConfig(true);
+            }
             const uint64_t dwt = fileWriteTime(g_markersDataPath);
             if (dwt != 0 && dwt != g_lastMarkersDataWriteTime) {
                 g_lastMarkersDataWriteTime = dwt;
@@ -1502,6 +1580,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
         g_bgEco.shutdown(false);
         applyProcessPriority(false, true);
         g_textInput.shutdown();
+        g_respMinimap.uninstall();
         g_mapZoom.uninstall();
         keyboardHandlerUnregister(onKeyboard);
         scriptUnregister(hModule);

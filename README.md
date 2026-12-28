@@ -11,6 +11,7 @@ Every feature can be toggled independently in `LeaveretsQoL.json`. Anything disa
 - **[Default 2D Pause Map](docs/default-2d-map.md)**: Open the Pause Map in flat 2D top-down view every time instead of tilted 3D. Pressing `V` still switches smoothly to 3D whenever you want.
 - **[Above Normal Process Priority](docs/process-priority.md)**: Automatically bumps the running game/host process to `Above Normal` CPU priority (works with `vodka.exe`, `larp.exe`, or any other launcher) without ever downgrading `High` or `Realtime`.
 - **[Alt-Tab Background Eco Mode](docs/background-eco.md)**: Immediately cuts GPU/CPU load and mutes (or dims) game audio when you Alt-Tab out, with non-stacking FPS pacing (`5 FPS` default), Windows EcoQoS, and optional world auto-pause. Restores instantly when you return.
+- **[Responsive Minimap Rotation](docs/responsive-minimap.md)**: Tightens GTA VI's sluggish minimap rotation so it tracks your camera smoothly and snappily on foot and in vehicles (configurable from `0.0` stock to `1.0` instant lock, default `0.75`), while preserving North-Up and script-locked angles.
 
 ## Quick Install
 
@@ -42,6 +43,7 @@ Reverse-engineering notes, verified GTA VI `1.0.2.1` RVAs/offsets, `blips.ztd` t
 - [Pause Map Camera, Zoom, Far-Clip & 2D Flag](docs/technical/map-zoom-and-2d-internals.md)
 - [Decoding Real Blip Icons from `textures.rpf` (`blips.ztd`)](docs/technical/blips-ztd-preview.md)
 - [Input Capture, Overlay Modal & Safe World Pause](docs/technical/input-and-overlay.md)
+- [Responsive Minimap Rotation Internals](docs/technical/responsive-minimap-internals.md)
 
 See [TODO.md](TODO.md) for upcoming QoL features.
 
