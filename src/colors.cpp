@@ -164,7 +164,7 @@ bool parseColorValue(const std::string& token, ColorValue* out) {
 }
 
 bool parseColorJson(const JsonValue& val, ColorValue* out) {
-    if (val.isNumber()) return parseColorValue(int(val.asInt(1)), out);
+    if (val.isNumber()) return parseColorValue(int(val.asInt(11)), out);
     if (val.isString()) return parseColorValue(val.asString(), out);
     return false;
 }
@@ -200,20 +200,22 @@ std::string colorDisplayName(const ColorValue& c) {
 
 uint32_t colorPreviewRgb(const ColorValue& c) {
     if (c.isCustomRgb) return c.customRgb & 0xFFFFFFu;
+    // Exact RGB values verified from GTA VI 1.0.2.1 data.rpf/data/ui/loose/main_colortable.#mt
+    // paired with each native blip color modifier in blip_data.#mt.
     switch (c.presetId) {
         case 0: return 0xD8D8E4u;   // Style Default (neutral silver-white)
-        case 1: return 0xE6B84Cu;   // Gold
-        case 2: return 0xF062A6u;   // Pink
-        case 3: return 0xE53935u;   // Red
-        case 4: return 0x43C06Bu;   // Green
-        case 5: return 0x4FC3F7u;   // Light Blue
-        case 6: return 0xF6DF4Cu;   // Yellow
-        case 7: return 0xF58A2Cu;   // Orange
-        case 8: return 0xA862F0u;   // Purple
-        case 9: return 0xF5F5F7u;   // White
-        case 10: return 0x90909Eu;  // Grey
-        case 11: return 0x101014u;  // Black
-        default: return 0xE6B84Cu;
+        case 1: return 0xFAB708u;   // Gold       (0x1AD05544 -> 0x0D8AEFC0)
+        case 2: return 0xFF74A6u;   // Pink       (0x550E9B04 -> 0x291B1928)
+        case 3: return 0xD8303Au;   // Red        (0x4A03AC42 -> 0x1A1DCD60)
+        case 4: return 0x49AC59u;   // Green      (0x0493C56C -> 0x2FBAB0C6)
+        case 5: return 0x5DD5F0u;   // Light Blue (0xBAA4FFB4 -> 0xAED66C03)
+        case 6: return 0xFFD464u;   // Yellow     (0x020EAFA0 -> 0x96085F9C)
+        case 7: return 0xAB5215u;   // Orange     (0x5496DDC0 -> 0xEAA02504)
+        case 8: return 0xAA81DEu;   // Purple     (0x3B249995 -> 0x144407A5)
+        case 9: return 0xFFFFFFu;   // White      (0x3E772F40 -> 0xF33DD293)
+        case 10: return 0x888888u;  // Grey       (0x4BDC0561 -> 0xA095ABAB)
+        case 11: return 0x101014u;  // Black      (custom RGB #000000)
+        default: return 0xFAB708u;
     }
 }
 
@@ -269,10 +271,20 @@ std::string formatColorCatalogText() {
     ss << "#   - Shift+K cycles through preset IDs 1..11 in-game.\n";
     ss << "#   - Custom #RRGGBB hex colors & Black use VISE GameUI style tinting.\n";
     ss << "#\n";
-    ss << "# ID | Name          | Alias       | Source\n";
-    ss << "# ---+---------------+-------------+----------------------------\n";
+    ss << "# ID | Name          | Alias       | Game RGB | Source\n";
+    ss << "# ---+---------------+-------------+----------+----------------------------\n";
     for (int i = 0; i < kColorCatalogCount; ++i) {
         const ColorCatalogEntry& e = kColorCatalog[i];
+        ColorValue cv{};
+        cv.presetId = e.id;
+        char rgbBuf[12];
+        if (e.id == 0) {
+            std::snprintf(rgbBuf, sizeof rgbBuf, "  (auto)");
+        } else if (e.useCustomRgb) {
+            std::snprintf(rgbBuf, sizeof rgbBuf, "#%06X", e.customRgb & 0xFFFFFFu);
+        } else {
+            std::snprintf(rgbBuf, sizeof rgbBuf, "#%06X", colorPreviewRgb(cv) & 0xFFFFFFu);
+        }
         char src[48];
         if (e.id == 0) {
             std::snprintf(src, sizeof src, "(style default)");
@@ -281,9 +293,9 @@ std::string formatColorCatalogText() {
         } else {
             std::snprintf(src, sizeof src, "Native modifier 0x%08X", e.modifierHash);
         }
-        char line[128];
-        std::snprintf(line, sizeof line, "  %2d | %-13s | %-11s | %s\n",
-                      e.id, e.displayName, e.configName, src);
+        char line[160];
+        std::snprintf(line, sizeof line, "  %2d | %-13s | %-11s | %-8s | %s\n",
+                      e.id, e.displayName, e.configName, rgbBuf, src);
         ss << line;
     }
     ss << "\n# Examples of custom hex colors:\n";

@@ -23,9 +23,10 @@ constexpr uint64_t kHudVisUpdateFnRva = 0x0008EE80ull;      // void (*)(HudVisNo
 constexpr uint64_t kHudVisEvalCallSiteRva = 0x0008EE95ull;  // E8 56 B2 D4 04 -> call 0x04DDA0F0
 constexpr uint64_t kHudVisEvalTargetRva = 0x04DDA0F0ull;    // void (*)(HudVisNode* node, void* ctx)
 
-constexpr int32_t kHudCompCount = 125;                      // valid componentId range: 1..124 (0 = ROOT)
+constexpr int32_t kHudCompCount = 125;                      // valid componentId range: 1..124 (0 = ROOT, 125 = COUNT)
 constexpr int32_t kHudCompIdMinimapClock = 116;
 constexpr int32_t kHudCompIdCornerClock = 76;
+constexpr int32_t kHudCompIdMapClock = 117;
 constexpr uint8_t kHudRuleParentUnblockFlag = 0x80u;        // upgrade parent container only if currently hidden (& 0x0A)
 
 constexpr uint32_t kHudCtxHideAllHash = 0x85FE15E5u;        // Global HUD suppress context (cutscenes, menus, etc.)
@@ -55,14 +56,16 @@ struct HudElementCatalogEntry {
     int32_t id = 0;
     int32_t parentId = 0;
     uint8_t targetState = 0x4u;
+    const char* category = "";
     const char* key = "";
     const char* displayName = "";
+    const char* slotName = "";
     const char* notes = "";
 };
 
 // Feature configuration: <plugins>/LeaveretsQoL/permanent_hud_elements/config.json
 struct PermanentHudConfig {
-    std::vector<int32_t> elementIds = {kHudCompIdMinimapClock};
+    std::vector<int32_t> elementIds = {kHudCompIdMinimapClock, kHudCompIdMapClock};
 
     JsonValue toJson() const;
     bool fromJson(const JsonValue& root, std::string* warn = nullptr, bool* outMissingKeys = nullptr);
@@ -77,6 +80,9 @@ int hudElementCatalogCount();
 const HudElementCatalogEntry& hudElementCatalogEntry(int index);
 const HudElementCatalogEntry* findHudElementById(int32_t id);
 const HudElementCatalogEntry* findHudElementByKey(const std::string& key);
+const char* hudOfficialSlotName(int32_t id);
+bool hudSlotInVisibilityTree(int32_t id);
+int32_t hudContainerParentForId(int32_t id);
 bool parseHudElementSelector(const JsonValue& val, int32_t* outId);
 std::string formatHudElementsCatalogText();
 bool writeHudElementsCatalogFile(const std::string& path);

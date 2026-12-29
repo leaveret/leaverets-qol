@@ -320,7 +320,7 @@ void MarkerEditorState::reset(uint64_t id, const std::string& initialLabel, int 
     color = initialColor;
     hexBuf.reset(colorHexString(color), false);
     hexValid = true;
-    iconId = (initialIconId >= 0 && findIconById(initialIconId)) ? initialIconId : 1;
+    iconId = (initialIconId >= 0 && findIconById(initialIconId)) ? initialIconId : 97;
     iconRaw = (initialIconId < 0) ? initialIconRaw : "";
     iconSearchBuf.reset("", false);
     rebuildIconFilter(false);
@@ -1400,7 +1400,7 @@ void drawMarkerEditorBox(const MarkerEditorState& st, uint64_t nowMs) {
     }
     y += 0.046f;
 
-    // ---- ROW 3: ICON PICKER (0..94 + LIVE FILTER) ----
+    // ---- ROW 3: ICON PICKER (ALL CATALOG ICONS + LIVE FILTER) ----
     const bool focIcon = (st.row == MarkerEditorRow::Icon);
     const IconCatalogEntry* curIcon = findIconById(st.iconId);
     {

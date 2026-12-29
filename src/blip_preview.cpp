@@ -1468,14 +1468,11 @@ void BlipPreviewProvider::startBackgroundLoad() {
                 std::unordered_map<uint32_t, IconImage> parsed;
                 const bool ok = parseBlipsZtdBuffer(raw.data(), raw.size(), &parsed, &parseDiag);
                 int matched = 0;
-                std::string name79;
                 if (ok) {
                     for (int i = 1; i < iconCatalogCount(); ++i) {
                         const IconCatalogEntry& e = iconCatalogEntry(i);
                         if (e.hash != 0 && parsed.count(e.hash) != 0) ++matched;
                     }
-                    auto it79 = parsed.find(0xD313BF42u);
-                    if (it79 != parsed.end()) name79 = it79->second.internalName;
                 }
                 char buf[384];
                 std::snprintf(buf, sizeof buf, "blips.ztd %s (%zu B, %s, matched=%d/%d) [%s]",
@@ -1492,9 +1489,6 @@ void BlipPreviewProvider::startBackgroundLoad() {
                 }
                 if (logFn && !g_workerStop.load(std::memory_order_acquire)) {
                     logFn(std::string("BlipPreview: ") + buf);
-                    if (!name79.empty()) {
-                        logFn("BlipPreview: #79 (0xD313BF42) real name = \"" + name79 + "\"");
-                    }
                 }
             } else {
                 std::lock_guard<std::mutex> lock(g_ztdMutex);

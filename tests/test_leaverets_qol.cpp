@@ -204,9 +204,9 @@ void testPathsAndSplitConfigsRoundTrip() {
 
     MapMarkersConfig mcfg;
     assert(mcfg.defaultStyle == "player_marker");
-    assert(mcfg.blipIconId == 1);
+    assert(mcfg.blipIconId == 97);
     assert(mcfg.blipIconRaw.empty());
-    assert(mcfg.defaultColor.presetId == 1);
+    assert(mcfg.defaultColor.presetId == 11);
     assert(mcfg.renameMarkerKey.matches('K', true, false, false));
     assert(mcfg.markerLabel == "Custom Marker");
     assert(mcfg.pauseMapFilterRow);
@@ -261,7 +261,7 @@ void testCustomMarkersAndDynamicRange() {
     assert(parseColorValue(1, &gold));
     mgr.setActiveColorFromConfig(gold);
 
-    // Default uses native BLIP_STYLE_PLAYER_MARKER (0x25ED0947) + icon ID 1 (Wanted Star) + "Custom Marker" + Pause Map filter row.
+    // Default uses native BLIP_STYLE_PLAYER_MARKER (0x25ED0947) + icon ID 97 (Marker: Diamond) + "Custom Marker" + Pause Map filter row.
     cfg.removeRadiusMeters = 5.0f;
     for (int i = 0; i < 25; ++i) {
         backend.hasWaypoint = true;
@@ -274,7 +274,7 @@ void testCustomMarkersAndDynamicRange() {
     assert(backend.blips.size() == 25);
     const MockBlip& firstBlip = backend.blips.begin()->second;
     assert(firstBlip.style == kStylePlayerMarker);
-    assert(firstBlip.sprite == joaat32("blip_wanted_star"));
+    assert(firstBlip.sprite == joaat32("blip_marker_diamond"));
     assert(firstBlip.label == "Custom Marker");
     assert(firstBlip.useFilterRow);
     assert(firstBlip.filterRowLabel == "Custom Markers");
@@ -429,27 +429,35 @@ void testCustomMarkersAndDynamicRange() {
     assert(delStash.find("Removed \"Gizli Kasa\"") != std::string::npos);
 
     // Icon & color catalog integrity checks.
-    assert(iconCatalogCount() == 95);
+    assert(iconCatalogCount() == 263);
     assert(std::string(findIconById(0)->displayName).find("Destination") != std::string::npos);
+    assert(std::string(findIconById(10)->gameName) == "blip_speech_bubble");
     assert(std::string(findIconById(44)->displayName).find("Large X") != std::string::npos);
     assert(std::string(findIconById(79)->displayName).find("La Polilla Negra") != std::string::npos);
+    assert(std::string(findIconById(95)->gameName) == "blip_marker_star");
+    assert(std::string(findIconById(175)->gameName) == "blip_heli");
+    assert(std::string(findIconById(262)->gameName) == "blip_emoji_party");
     for (int i = 0; i < iconCatalogCount(); ++i) {
         const IconCatalogEntry& e = iconCatalogEntry(i);
         assert(e.id == i);
         assert(findIconById(i) == &e);
-        if (i >= 1 && i <= 56) {
+        if (i >= 1) {
             assert(e.gameName[0] != '\0');
             assert(joaat32(e.gameName) == e.hash);
+            assert(findIconByHash(e.hash) == &e);
         }
     }
+    assert(formatIconCatalogText().find("blip_marker_star") != std::string::npos);
+    assert(formatIconCatalogText().find("blip_emoji_party") != std::string::npos);
     assert(colorCatalogCount() == 12);
     assert(std::string(findColorById(11)->displayName) == "Black");
     assert(formatColorCatalogText().find("#111111") != std::string::npos);
+    assert(formatColorCatalogText().find("#FAB708") != std::string::npos);
     ColorValue cGold{}, cBlack{}, cHex{};
     assert(parseColorValue(1, &cGold));
     assert(parseColorValue(11, &cBlack));
     assert(parseColorValue("#44AABB", &cHex));
-    assert(colorPreviewRgb(cGold) == 0xE6B84Cu);
+    assert(colorPreviewRgb(cGold) == 0xFAB708u);
     assert(colorPreviewRgb(cBlack) == 0x101014u);
     assert(colorPreviewRgb(cHex) == 0x44AABBu);
     assert(colorHexString(cHex) == "#44AABB");
@@ -457,7 +465,7 @@ void testCustomMarkersAndDynamicRange() {
     // Save/load round-trip (always serializes numeric "icon", numeric/hex "color", and "label") & clear all.
     const std::string saved = mgr.serializeMarkers();
     assert(saved.find("\"label\": \"Custom Marker\"") != std::string::npos);
-    assert(saved.find("\"icon\": 1") != std::string::npos);
+    assert(saved.find("\"icon\": 97") != std::string::npos);
     assert(saved.find("\"color\": 1") != std::string::npos);
     assert(saved.find("active_sprite") == std::string::npos);
     MarkerManager reloaded;
@@ -863,28 +871,47 @@ void testPermanentHudElementsConfigAndCatalog() {
     assert(mc2.features.permanentHudElements == false);
 
     // Catalog integrity & elements.txt formatting.
-    assert(hudElementCatalogCount() == 17);
+    assert(hudElementCatalogCount() == 38);
     assert(findHudElementById(116) && std::string(findHudElementById(116)->key) == "minimap_clock");
     assert(findHudElementById(76) && std::string(findHudElementById(76)->key) == "corner_clock");
-    assert(findHudElementById(69) && std::string(findHudElementById(69)->key) == "character_profile");
+    assert(findHudElementById(69) && std::string(findHudElementById(69)->key) == "character_switch");
+    assert(findHudElementById(64) && std::string(findHudElementById(64)->key) == "armor");
+    assert(findHudElementById(87) && std::string(findHudElementById(87)->key) == "oxygen");
+    assert(findHudElementById(123) && std::string(findHudElementById(123)->key) == "center_dot");
     assert(findHudElementByKey("clock") && findHudElementByKey("clock")->id == 116);
+    assert(findHudElementByKey("character_profile") && findHudElementByKey("character_profile")->id == 69);
+    assert(findHudElementByKey("record_currency") && findHudElementByKey("record_currency")->id == 19);
+    assert(findHudElementByKey("heart_currency") && findHudElementByKey("heart_currency")->id == 21);
+    assert(findHudElementByKey("notification_bar") && findHudElementByKey("notification_bar")->id == 76);
     assert(findHudElementByKey("Health") && findHudElementByKey("Health")->id == 62);
+    assert(std::string(hudOfficialSlotName(116)) == "UI_VISIBILITY_SLOT_RADAR_CLOCK");
+    assert(std::string(hudOfficialSlotName(87)) == "UI_VISIBILITY_SLOT_PLAYER_OXYGEN");
+    assert(!hudSlotInVisibilityTree(58) && hudSlotInVisibilityTree(116));
     const std::string catTxt = formatHudElementsCatalogText();
     assert(catTxt.find("minimap_clock") != std::string::npos);
     assert(catTxt.find("corner_clock") != std::string::npos);
-    assert(catTxt.find("character_profile") != std::string::npos);
+    assert(catTxt.find("character_switch") != std::string::npos);
     assert(catTxt.find("vehicle_info") != std::string::npos);
+    assert(catTxt.find("UI_VISIBILITY_SLOT_RADAR_CLOCK") != std::string::npos);
+    assert(catTxt.find("UI_VISIBILITY_SLOT_PERSISTENT_CENTER_DOT") != std::string::npos);
 
-    // PermanentHudConfig default is ["minimap_clock"] and round-trips with comments cleanly.
+    // Official UI_VISIBILITY_SLOT_* names (with or without prefix) parse cleanly too.
+    int32_t parsedSlot = -1;
+    assert(parseHudElementSelector(JsonValue::makeString("UI_VISIBILITY_SLOT_PLAYER_ARMOR"), &parsedSlot) && parsedSlot == 64);
+    assert(parseHudElementSelector(JsonValue::makeString("player_oxygen"), &parsedSlot) && parsedSlot == 87);
+    assert(parseHudElementSelector(JsonValue::makeString("UI_VISIBILITY_SLOT_QUICK_SELECT"), &parsedSlot) && parsedSlot == 46);
+
+    // PermanentHudConfig default is ["minimap_clock", "map_clock"] and round-trips with comments cleanly.
     PermanentHudConfig def{};
-    assert(def.elementIds.size() == 1 && def.elementIds[0] == 116);
+    assert(def.elementIds.size() == 2 && def.elementIds[0] == 116 && def.elementIds[1] == 117);
     const std::string defSer = def.serialize();
     assert(defSer.find("//") != std::string::npos);
     assert(defSer.find("\"minimap_clock\"") != std::string::npos);
+    assert(defSer.find("\"map_clock\"") != std::string::npos);
     PermanentHudConfig rt{};
     bool phMiss = true;
     assert(rt.deserialize(defSer, nullptr, &phMiss) && !phMiss);
-    assert(rt.elementIds.size() == 1 && rt.elementIds[0] == 116);
+    assert(rt.elementIds.size() == 2 && rt.elementIds[0] == 116 && rt.elementIds[1] == 117);
 
     // Accepts mixed names, aliases, numeric IDs, raw experimental IDs, deduplicates, and warns on junk.
     PermanentHudConfig mixed{};

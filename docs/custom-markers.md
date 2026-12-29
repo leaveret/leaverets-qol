@@ -24,7 +24,7 @@ Inside the editor:
 - **1. Name**: Full UTF-8 text input (supports international characters, `Ctrl+A`, `Ctrl+V` paste, `Ctrl+Backspace`).
 - **2. Color**: Pick from 12 color swatches (`Default` + 11 presets including `Black`) with `Left` / `Right`.
 - **3. Custom Hex**: Type any `#RRGGBB` color code (for example `#FF4488` or `#111111`).
-- **4. Icon**: Browse all **95** verified GTA VI icons (`Left` / `Right`, `PgUp` / `PgDn` to jump by 10), or just type an ID (`79`), readable name (`anchor`, `fishing`, `plane`), or internal game name (`blip_gang_pollilanegra`) to filter the list live.
+- **4. Icon**: Browse all **263** curated GTA VI icons (`Left` / `Right`, `PgUp` / `PgDn` to jump by 10), or just type an ID (`95`, `175`), readable name (`helicopter`, `safe`, `fire`, `plane`), or internal game name (`blip_marker_star`, `blip_gang_pollilanegra`) to filter the list live.
 - **Live Preview**: Shows the actual game blip icon tinted to your chosen color, along with the marker name, readable icon name, and internal `blip_*` name.
 - **`Up` / `Down` or `Tab`**: Switch sections.
 - **`Enter`**: Save changes immediately to both the map and `markers.json`.
@@ -55,11 +55,11 @@ With `pause_map_filter_row: true`, the plugin adds a dedicated **Custom Markers*
     "pause_map_filter_row": true,
     "filter_row_label": "Custom Markers",
     "default_style": "player_marker",
-    "blip_icon": 1,
+    "blip_icon": 97,
     "marker_label": "Custom Marker",
     "minimap_range_meters": -1,
     "native_range": "",
-    "default_color": 1
+    "default_color": 11
   },
   "storage": {
     "data_file": "markers.json"
@@ -73,8 +73,8 @@ With `pause_map_filter_row: true`, the plugin adds a dedicated **Custom Markers*
 - **`behavior.clear_waypoint_after_pin`**: Clears your GPS waypoint right after placing a marker.
 - **`behavior.remove_radius_meters`**: Fallback radius (in meters) used to match a waypoint to an existing Custom Marker if exact GPS blip matching does not trigger. Default `5`.
 - **`behavior.max_markers`**: `0` means unlimited. Set any positive number to cap total saved markers.
-- **`appearance.blip_icon`**: Default icon ID (`0..94`) for new markers. See `LeaveretsQoL\custom_markers\icons.txt` for the complete list (`1` = Wanted Star, `0` = Destination default).
-- **`appearance.default_color`**: Preset ID (`0..11`, see `colors.txt`) or any `"#RRGGBB"` hex string.
+- **`appearance.blip_icon`**: Default icon ID (`0..262`) or any raw `"blip_*"` name for new markers. Default is `97` (`Marker: Diamond`). See `LeaveretsQoL\custom_markers\icons.txt` for the curated list (`0` = Destination default, `1` = Wanted Star, `95..100` = Marker Shapes, plus shops, landmarks, vehicles, activities, gangs, heists, collectibles, and emojis).
+- **`appearance.default_color`**: Preset ID (`0..11`, default `11` Black; see `colors.txt`) or any `"#RRGGBB"` hex string.
 - **`appearance.minimap_range_meters`**: Controls when markers appear on the HUD/minimap:
   - `-1`: Use the game's native player-marker culling (recommended).
   - `0`: Show on the Pause Map only (never on the minimap).
@@ -84,8 +84,8 @@ With `pause_map_filter_row: true`, the plugin adds a dedicated **Custom Markers*
 ## Reference Files
 
 The plugin generates two plain-text cheat sheets next to `config.json` on startup:
-- `icons.txt`: All 95 supported icon IDs with their readable names and `blip_*` internal names.
-- `colors.txt`: All 12 color preset IDs and `#RRGGBB` hex examples.
+- `icons.txt`: All 263 curated icon IDs (IDs `0..262`) with their readable names, `blip_*` internal names, and hashes (plus support for any raw `blip_*` name or `0xXXXXXXXX` hash).
+- `colors.txt`: All 12 color preset IDs with their exact in-game RGB hex values and `#RRGGBB` examples.
 
 You can also edit `markers.json` directly in a text editor while the game is running; changes hot-reload automatically.
 

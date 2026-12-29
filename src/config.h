@@ -53,9 +53,9 @@ struct MapMarkersConfig {
     bool pauseMapFilterRow = true;
     std::string filterRowLabel = "Custom Markers";
     std::string defaultStyle = "player_marker";
-    // Numeric icon ID from LeaveretsQoL/custom_markers/icons.txt (1 = Wanted Star, 0 = Destination/Default).
+    // Numeric icon ID from LeaveretsQoL/custom_markers/icons.txt (97 = Marker: Diamond, 0 = Destination/Default).
     // If set to an unlisted custom 0xXXXXXXXX hash or blip_* name, blipIconId is -1 and blipIconRaw holds it.
-    int blipIconId = 1;
+    int blipIconId = 97;
     std::string blipIconRaw;
     std::string markerLabel = "Custom Marker";
     // Minimap/HUD visibility range in meters:

@@ -41,3 +41,8 @@ Using a single `K` key for both "add" and "remove selected" (and `Ctrl+K` for "e
 - `-1`: leave native `player_marker` culling untouched (or apply `native_range` modifier).
 - `0`: permanently apply `0xB170E8AF` (Pause Map only).
 - `> 0`: poll player distance every 250 ms and toggle `0xB170E8AF` on/off when crossing the configured radius.
+
+## 6. Verified Sprite & Color Tables (`blip_data.#mt`, `blips.#td`, `main_colortable.#mt`)
+
+- `data.rpf/data/ui/loose/map/data/blip_data.#mt` contains `1,609` entries in `map_sprite_table` (`hash_02D93D40/hash_728CEC21`), of which **`1,161`** match named BC7 textures in `textures.rpf/textures/ui/ui_hud.rpf/blips.#td` (`1,198` total textures). Every entry in `src/icons.cpp` (`IDs 1..262`) is cross-verified against both tables so `SET_BLIP_SPRITE` and the live `blips.ztd` preview match 1:1.
+- The native blip color modifiers (`hash_F78B2BC9` in `blip_data.#mt`) reference RGBA entries in `data.rpf/data/ui/loose/main_colortable.#mt` (stored as little-endian `0xAABBGGRR`), which `src/colors.cpp` uses directly for exact in-game editor swatch previews.

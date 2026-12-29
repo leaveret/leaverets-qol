@@ -141,7 +141,7 @@ std::string MainConfig::serialize() const {
         << "    \"background_eco\": " << b(features.backgroundEco) << ",\n"
         << "    // Speed up minimap rotation to match camera turns (configurable 0.0 stock to 1.0 instant).\n"
         << "    \"responsive_minimap\": " << b(features.responsiveMinimap) << ",\n"
-        << "    // Keep chosen native HUD elements permanently visible (default: minimap_clock; see permanent_hud_elements\\elements.txt).\n"
+        << "    // Keep chosen native HUD elements permanently visible (default: minimap_clock, map_clock; see permanent_hud_elements\\elements.txt).\n"
         << "    \"permanent_hud_elements\": " << b(features.permanentHudElements) << "\n"
         << "  }\n"
         << "}\n";
@@ -274,7 +274,7 @@ bool MapMarkersConfig::fromJson(const JsonValue& root, std::string* warn, bool* 
         defaultStyle = app->getString("default_style", defaultStyle);
         if (const JsonValue* iconVal = app->find("blip_icon")) {
             if (iconVal->isNumber()) {
-                if (!parseIconSelector(int(iconVal->asInt(1)), &blipIconId, &blipIconRaw) && warn) {
+                if (!parseIconSelector(int(iconVal->asInt(97)), &blipIconId, &blipIconRaw) && warn) {
                     *warn = "unknown blip_icon id; keeping default";
                 }
             } else if (iconVal->isString()) {
@@ -344,14 +344,14 @@ std::string MapMarkersConfig::serialize() const {
         << "    \"pause_map_filter_row\": " << b(pauseMapFilterRow) << ",\n"
         << "    \"filter_row_label\": " << js(filterRowLabel) << ",\n"
         << "    \"default_style\": " << js(defaultStyle) << ",\n"
-        << "    // Default icon ID (0..94, see icons.txt) or custom blip_* name / 0xXXXXXXXX hash.\n"
+        << "    // Default icon ID (0..262, see icons.txt; default 97 = Marker: Diamond) or custom blip_* name / 0xXXXXXXXX hash.\n"
         << "    \"blip_icon\": " << iconJson << ",\n"
         << "    \"marker_label\": " << js(markerLabel) << ",\n"
         << "    // Minimap visibility: -1 = native culling, 0 = Pause Map only, >0 = custom meter radius.\n"
         << "    \"minimap_range_meters\": " << jn(minimapRangeMeters) << ",\n"
         << "    // Optional native range when minimap_range_meters is -1: \"\", \"short\", \"medium\", \"long\", \"pause_only\", \"always\".\n"
         << "    \"native_range\": " << js(nativeRange) << ",\n"
-        << "    // Preset color ID (0..11, see colors.txt) or custom \"#RRGGBB\" hex.\n"
+        << "    // Preset color ID (0..11, see colors.txt; default 11 = Black) or custom \"#RRGGBB\" hex.\n"
         << "    \"default_color\": " << colorToJson(defaultColor).dump(0) << "\n"
         << "  },\n"
         << "  \"storage\": {\n"

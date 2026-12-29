@@ -16,7 +16,7 @@ struct ColorCatalogEntry {
 };
 
 struct ColorValue {
-    int presetId = 1;         // 0..11, or -1 if custom #RRGGBB / raw 0xXXXXXXXX modifier
+    int presetId = 11;        // 0..11 (default 11 = Black), or -1 if custom #RRGGBB / raw 0xXXXXXXXX modifier
     bool isCustomRgb = false; // true when presetId == -1 and using custom 0xRRGGBB
     uint32_t customRgb = 0;   // 0xRRGGBB
     uint32_t rawModHash = 0;  // non-zero when presetId == -1 and using raw modifier hash

@@ -18,24 +18,187 @@
 namespace lqol {
 namespace {
 
+// Verified GTA VI (build 1.0.2.1) eUiVisibilitySlot names (107/125 exact case-sensitive JOAAT32 matches
+// against g_UiVisibilitySlotEnumValues at RVA 0x062EBB70 and data.rpf/data/ui/ui_content.rpf XMLs).
+// nullptr means the enum hash in 1.0.2.1 has not yet been resolved to a literal string.
+constexpr const char* kOfficialSlotNames[kHudCompCount] = {
+    "UI_VISIBILITY_SLOT_ROOT",                                     // 0
+    "UI_VISIBILITY_SLOT_ACTIVE_WEAPON",                            // 1
+    "UI_VISIBILITY_SLOT_AMMO",                                     // 2
+    "UI_VISIBILITY_SLOT_CASH_PARENT",                              // 3
+    "UI_VISIBILITY_SLOT_CASH_TOPMOST_PARENT",                      // 4
+    "UI_VISIBILITY_SLOT_CASH",                                     // 5
+    "UI_VISIBILITY_SLOT_CASH_TOPMOST",                             // 6
+    "UI_VISIBILITY_SLOT_CASH_BANKED",                              // 7
+    "UI_VISIBILITY_SLOT_CASH_BANKED_TOPMOST",                      // 8
+    "UI_VISIBILITY_SLOT_CASH_LOOTED",                              // 9
+    "UI_VISIBILITY_SLOT_CASH_LOOTED_TOPMOST",                      // 10
+    "UI_VISIBILITY_SLOT_CASH_TRACK_TOKEN",                         // 11
+    "UI_VISIBILITY_SLOT_CASH_TRACK_TOKEN_TOPMOST",                 // 12
+    "UI_VISIBILITY_SLOT_CASH_STASH",                               // 13
+    "UI_VISIBILITY_SLOT_CASH_STASH_TOPMOST",                       // 14
+    "UI_VISIBILITY_SLOT_CASH_STRIPCLUB",                           // 15
+    "UI_VISIBILITY_SLOT_CASH_STRIPCLUB_TOPMOST",                   // 16
+    "UI_VISIBILITY_SLOT_CASH_ROBBERY",                             // 17
+    "UI_VISIBILITY_SLOT_CASH_ROBBERY_TOPMOST",                     // 18
+    "UI_VISIBILITY_SLOT_CASH_NIGHTCLUB",                           // 19
+    "UI_VISIBILITY_SLOT_CASH_NIGHTCLUB_TOPMOST",                   // 20
+    "UI_VISIBILITY_SLOT_CASH_SOCIAL_MEDIA",                        // 21
+    "UI_VISIBILITY_SLOT_CASH_SOCIAL_MEDIA_TOPMOST",                // 22
+    "UI_VISIBILITY_SLOT_FEED_CINEMATIC_TICKER",                    // 23
+    "UI_VISIBILITY_SLOT_FEED_HELP",                                // 24
+    "UI_VISIBILITY_SLOT_FEED_LOCATION",                            // 25
+    "UI_VISIBILITY_SLOT_FEED_MISSION",                             // 26
+    "UI_VISIBILITY_SLOT_FEED_SUBTITLES",                           // 27
+    "UI_VISIBILITY_SLOT_FEED_TICKER",                              // 28
+    "UI_VISIBILITY_SLOT_FEED_TOAST",                               // 29
+    "UI_VISIBILITY_SLOT_FEED_TRANSACTION",                         // 30
+    "UI_VISIBILITY_SLOT_FEED_TRANSPORTATION",                      // 31
+    "UI_VISIBILITY_SLOT_FEED_SCORETIMER_MESSAGE",                  // 32
+    "UI_VISIBILITY_SLOT_FEED_AREA_NAME",                           // 33
+    "UI_VISIBILITY_SLOT_RADAR",                                    // 34
+    "UI_VISIBILITY_SLOT_POINTS_OF_INTEREST",                       // 35
+    "UI_VISIBILITY_SLOT_RETICLE",                                  // 36
+    "UI_VISIBILITY_SLOT_WANTED",                                   // 37
+    "UI_VISIBILITY_SLOT_WEAPON_AND_AMMO",                          // 38
+    "UI_VISIBILITY_SLOT_SCORETIMER",                               // 39
+    nullptr,                                                       // 40 (0x11C4E7B6, container -> 41)
+    nullptr,                                                       // 41 (0xF86C2286, child of 40)
+    "UI_VISIBILITY_SLOT_OBJECTIVE",                                // 42
+    "UI_VISIBILITY_SLOT_OBJECTIVE_MAP",                            // 43
+    "UI_VISIBILITY_SLOT_CACHED_OBJECTIVE",                         // 44
+    "UI_VISIBILITY_SLOT_FEED_LHM_TOAST",                           // 45
+    "UI_VISIBILITY_SLOT_QUICK_SELECT",                             // 46
+    "UI_VISIBILITY_SLOT_FEED_SHARD",                               // 47
+    "UI_VISIBILITY_SLOT_FEED_RETICLE",                             // 48
+    "UI_VISIBILITY_SLOT_TOP_RIGHT_SCORES_STACK",                   // 49
+    "UI_VISIBILITY_SLOT_PLAYER_CAMERA_MODE_UI",                    // 50
+    "UI_VISIBILITY_SLOT_HELPER_TEXT",                              // 51
+    "UI_VISIBILITY_SLOT_FEED_MISSION_NAME",                        // 52
+    "UI_VISIBILITY_SLOT_TOP_DRAW_CASH",                            // 53
+    "UI_VISIBILITY_SLOT_MP_GENERIC_HUD",                           // 54
+    "UI_VISIBILITY_SLOT_HUD_MODULAR_BOTTOM_RIGHT_TIMERS",          // 55
+    "UI_VISIBILITY_SLOT_MINI_SCOREBOARD",                          // 56
+    "UI_VISIBILITY_SLOT_RADAR_FORCESHOW_WARNING",                  // 57
+    nullptr,                                                       // 58 (0x809B91A5, unused in tree)
+    "UI_VISIBILITY_SLOT_PLAYER_STATUS",                            // 59
+    "UI_VISIBILITY_SLOT_PLAYER_SPECIAL_ABILITY",                   // 60
+    "UI_VISIBILITY_SLOT_CELLPHONE",                                // 61
+    "UI_VISIBILITY_SLOT_PLAYER_HEALTH",                            // 62
+    "UI_VISIBILITY_SLOT_PLAYER_STAMINA",                           // 63
+    "UI_VISIBILITY_SLOT_PLAYER_ARMOR",                             // 64
+    "UI_VISIBILITY_SLOT_NOTIFICATION_CENTER",                      // 65
+    "UI_VISIBILITY_SLOT_NOTIFICATION_CENTER_SIMPLE",               // 66
+    nullptr,                                                       // 67 (0x2B9CDE9D, unused in tree)
+    "UI_VISIBILITY_SLOT_PLAYER_VEHICLE",                           // 68
+    "UI_VISIBILITY_SLOT_CHARACTER_SWITCH",                         // 69
+    nullptr,                                                       // 70 (0xF667CA72, unused in tree)
+    "UI_VISIBILITY_SLOT_RACE_COUNTDOWN",                           // 71
+    nullptr,                                                       // 72 (0xFB0A4026, unused in tree)
+    nullptr,                                                       // 73 (0xC68B08DE, unused in tree)
+    nullptr,                                                       // 74 (0x41C39386, unused in tree)
+    nullptr,                                                       // 75 (0x538F270B, unused in tree)
+    "UI_VISIBILITY_SLOT_NOTIFICATION_BAR",                         // 76
+    "UI_VISIBILITY_SLOT_IN_WORLD_INPUT_HINTS",                     // 77
+    "UI_VISIBILITY_SLOT_IN_WORLD_INPUT_HINTS_AND_PROMPT_PICKER",   // 78
+    "UI_VISIBILITY_SLOT_QUICK_NAV_PROMPT",                         // 79
+    "UI_VISIBILITY_SLOT_WASTED_BUSTED_FAILED",                     // 80
+    "UI_VISIBILITY_SLOT_WASTED_BUSTED_FAILED_UNDER_FADE",          // 81
+    "UI_VISIBILITY_SLOT_FEED_TASK",                                // 82
+    nullptr,                                                       // 83 (0xA3AF1A5F)
+    "UI_VISIBILITY_SLOT_PLAYER_VEHICLE_FUEL",                      // 84
+    "UI_VISIBILITY_SLOT_HUD_MODULAR",                              // 85
+    "UI_VISIBILITY_SLOT_HUD_MODULAR_TOP_CENTRAL_ELEMENTS",         // 86
+    "UI_VISIBILITY_SLOT_PLAYER_OXYGEN",                            // 87
+    "UI_VISIBILITY_SLOT_COMPASS",                                  // 88
+    "UI_VISIBILITY_SLOT_CENTRAL_FEED_MESSAGE",                     // 89
+    nullptr,                                                       // 90 (0x7DC9413A, unused in tree)
+    nullptr,                                                       // 91 (0x7569F654, unused in tree)
+    "UI_VISIBILITY_SLOT_DIRECTION_INDICATOR",                      // 92
+    "UI_VISIBILITY_SLOT_PLAYER_MENU",                              // 93
+    nullptr,                                                       // 94 (0x9B7C658A, unused in tree)
+    nullptr,                                                       // 95 (0x2F2ED8B2, unused in tree)
+    "UI_VISIBILITY_SLOT_PLAYER_HEAT_INFO",                         // 96
+    nullptr,                                                       // 97 (0x5098A0AF)
+    "UI_VISIBILITY_SLOT_THREAT_RING",                              // 98
+    "UI_VISIBILITY_SLOT_HUD_MICROGAMES",                           // 99
+    "UI_VISIBILITY_SLOT_CCTV_INDICATOR",                           // 100
+    "UI_VISIBILITY_SLOT_MISSION_COMPLETE_STINGER",                 // 101
+    nullptr,                                                       // 102 (0x73FE80A4, unused in tree)
+    "UI_VISIBILITY_SLOT_PARACHUTE_INDICATOR",                      // 103
+    nullptr,                                                       // 104 (0x1604AE55, unused in tree)
+    nullptr,                                                       // 105 (0x54D09F1A, unused in tree)
+    "UI_VISIBILITY_SLOT_ACTIVITY_HUB_STAT_INFO_PANEL",             // 106
+    "UI_VISIBILITY_SLOT_PICKER_STAT_INFO_PANEL",                   // 107
+    "UI_VISIBILITY_SLOT_END_SCREEN_HELP_TEXT",                     // 108
+    "UI_VISIBILITY_SLOT_HUD_STAT_INFO_PANEL",                      // 109
+    "UI_VISIBILITY_SLOT_BUSY_SPINNER",                             // 110
+    "UI_VISIBILITY_SLOT_HUD_POI_TOOLTIP_CARD",                     // 111
+    "UI_VISIBILITY_SLOT_STICKY_TOOLTIP_CARD",                      // 112
+    "UI_VISIBILITY_SLOT_FEED_MISSION_SPACER",                      // 113
+    "UI_VISIBILITY_SLOT_AI_ASSISTANT",                             // 114
+    "UI_VISIBILITY_SLOT_SOCIAL_MEDIA_LIVE_STREAM",                 // 115
+    "UI_VISIBILITY_SLOT_RADAR_CLOCK",                              // 116
+    "UI_VISIBILITY_SLOT_MAP_CLOCK",                                // 117
+    "UI_VISIBILITY_SLOT_MAP_WANTED",                               // 118
+    "UI_VISIBILITY_SLOT_MAP_PLAYER_HEAT_INFO",                     // 119
+    "UI_VISIBILITY_SLOT_MAP_CASH",                                 // 120
+    "UI_VISIBILITY_SLOT_MAP_CASH_BANKED",                          // 121
+    "UI_VISIBILITY_SLOT_MAP_CASH_LOOTED",                          // 122
+    "UI_VISIBILITY_SLOT_PERSISTENT_CENTER_DOT",                    // 123
+    "UI_VISIBILITY_SLOT_ARCADE_MENUS",                             // 124
+};
+
 constexpr HudElementCatalogEntry kCatalog[] = {
-    {116, 0,  0x1u, "minimap_clock",     "Minimap Clock",                   "Clock above the minimap (hides automatically when Dynamic Minimap is hidden)"},
-    {76,  0,  0x4u, "corner_clock",      "Bottom-Right Clock",              "Standalone bottom-right clock (stays visible even when the minimap and other HUD elements are hidden)"},
-    {69,  0,  0x4u, "character_profile", "Relationship & Criminal Profile", "Relationship status and criminal profile readout"},
-    {34,  0,  0x4u, "minimap",           "Minimap",                         "Keeps the minimap permanently visible even with Dynamic Minimap enabled"},
-    {88,  0,  0x4u, "compass",           "Top Compass",                     "Top-center compass bar"},
-    {62,  59, 0x4u, "health",            "Health Bar",                      "Top-left player health bar"},
-    {63,  59, 0x4u, "stamina",           "Stamina Bar",                     "Top-left player stamina bar"},
-    {60,  59, 0x4u, "focus",             "Focus Bar",                       "Top-left player focus / special bar"},
-    {5,   3,  0x4u, "pocket_cash",       "Pocket Cash",                     "Top-right cash on hand"},
-    {7,   3,  0x4u, "buckme_cash",       "BuckMe Cash",                     "Top-right BuckMe account balance"},
-    {9,   3,  0x4u, "stash_cash",        "Stash Cash",                      "Top-right stash cash balance"},
-    {19,  3,  0x4u, "record_currency",   "Record Currency Icon",            "Extra top-right vinyl/record currency counter under cash"},
-    {21,  3,  0x4u, "heart_currency",    "Heart Currency Icon",             "Extra top-right gold heart counter under cash"},
-    {1,   38, 0x4u, "weapon",            "Equipped Weapon",                 "Current or last equipped weapon display"},
-    {2,   38, 0x4u, "ammo",              "Weapon Ammo",                     "Current or last equipped weapon ammo counter"},
-    {31,  68, 0x4u, "vehicle_info",      "Vehicle Status & Name",           "Vehicle name, fuel, engine damage, and nitro boost readout"},
-    {103, 0,  0x4u, "parachute",         "Parachute Icon",                  "Parachute HUD icon"},
+    // Clocks & Navigation
+    {116, 0,  0x1u, "Clocks & Navigation", "minimap_clock",       "Minimap Clock",                 "UI_VISIBILITY_SLOT_RADAR_CLOCK",            "Clock above the minimap (hides automatically when Dynamic Minimap is hidden)"},
+    {76,  0,  0x4u, "Clocks & Navigation", "corner_clock",        "Bottom-Right Clock / Bar",      "UI_VISIBILITY_SLOT_NOTIFICATION_BAR",       "Standalone bottom-right clock & notification bar (visible even when HUD/minimap is hidden)"},
+    {34,  0,  0x4u, "Clocks & Navigation", "minimap",             "Minimap / Radar",               "UI_VISIBILITY_SLOT_RADAR",                  "Keeps the minimap permanently visible even with Dynamic Minimap enabled"},
+    {88,  0,  0x4u, "Clocks & Navigation", "compass",             "Top Compass",                   "UI_VISIBILITY_SLOT_COMPASS",                "Top-center compass bar"},
+    {92,  0,  0x4u, "Clocks & Navigation", "direction_indicator", "Direction Indicator",           "UI_VISIBILITY_SLOT_DIRECTION_INDICATOR",    "Directional objective/waypoint indicator"},
+    {33,  0,  0x4u, "Clocks & Navigation", "area_name",           "Area Name",                     "UI_VISIBILITY_SLOT_FEED_AREA_NAME",         "District / area name banner"},
+    {25,  0,  0x4u, "Clocks & Navigation", "location_feed",       "Location Feed",                 "UI_VISIBILITY_SLOT_FEED_LOCATION",          "Street / location readout"},
+
+    // Player Status
+    {62,  59, 0x4u, "Player Status",       "health",              "Health Bar",                    "UI_VISIBILITY_SLOT_PLAYER_HEALTH",          "Top-left player health bar"},
+    {63,  59, 0x4u, "Player Status",       "stamina",             "Stamina Bar",                   "UI_VISIBILITY_SLOT_PLAYER_STAMINA",         "Top-left player stamina bar"},
+    {60,  59, 0x4u, "Player Status",       "focus",               "Focus / Special Bar",           "UI_VISIBILITY_SLOT_PLAYER_SPECIAL_ABILITY", "Top-left player focus / special ability bar"},
+    {64,  59, 0x4u, "Player Status",       "armor",               "Armor Bar",                     "UI_VISIBILITY_SLOT_PLAYER_ARMOR",           "Top-left player body armor bar"},
+    {87,  0,  0x4u, "Player Status",       "oxygen",              "Oxygen / Lung Capacity",        "UI_VISIBILITY_SLOT_PLAYER_OXYGEN",          "Underwater breath / lung capacity bar"},
+    {69,  0,  0x4u, "Player Status",       "character_switch",    "Character Switch / Profile",    "UI_VISIBILITY_SLOT_CHARACTER_SWITCH",       "Character switch, relationship & criminal profile readout (alias: character_profile)"},
+
+    // Cash & Currencies
+    {5,   3,  0x4u, "Cash & Currencies",   "pocket_cash",         "Pocket Cash",                   "UI_VISIBILITY_SLOT_CASH",                   "Top-right cash on hand"},
+    {7,   3,  0x4u, "Cash & Currencies",   "buckme_cash",         "BuckMe / Banked Cash",          "UI_VISIBILITY_SLOT_CASH_BANKED",            "Top-right BuckMe banked account balance"},
+    {9,   3,  0x4u, "Cash & Currencies",   "looted_cash",         "Looted Cash",                   "UI_VISIBILITY_SLOT_CASH_LOOTED",            "Top-right looted cash readout"},
+    {13,  3,  0x4u, "Cash & Currencies",   "stash_cash",          "Stash Cash",                    "UI_VISIBILITY_SLOT_CASH_STASH",             "Top-right safehouse stash cash balance"},
+    {11,  3,  0x4u, "Cash & Currencies",   "track_token_cash",    "Track Tokens",                  "UI_VISIBILITY_SLOT_CASH_TRACK_TOKEN",       "Top-right race/track token counter"},
+    {15,  3,  0x4u, "Cash & Currencies",   "stripclub_cash",      "Strip Club Cash",               "UI_VISIBILITY_SLOT_CASH_STRIPCLUB",         "Top-right strip club balance"},
+    {17,  3,  0x4u, "Cash & Currencies",   "robbery_cash",        "Robbery Cash",                  "UI_VISIBILITY_SLOT_CASH_ROBBERY",           "Top-right robbery loot counter"},
+    {19,  3,  0x4u, "Cash & Currencies",   "nightclub_cash",      "Nightclub Cash",                "UI_VISIBILITY_SLOT_CASH_NIGHTCLUB",         "Top-right nightclub vinyl/record balance (alias: record_currency)"},
+    {21,  3,  0x4u, "Cash & Currencies",   "social_media_cash",   "Social Media Followers",        "UI_VISIBILITY_SLOT_CASH_SOCIAL_MEDIA",      "Top-right social media gold heart counter (alias: heart_currency)"},
+
+    // Combat & Wanted
+    {1,   38, 0x4u, "Combat & Wanted",     "weapon",              "Equipped Weapon",               "UI_VISIBILITY_SLOT_ACTIVE_WEAPON",          "Current or last equipped weapon display"},
+    {2,   38, 0x4u, "Combat & Wanted",     "ammo",                "Weapon Ammo",                   "UI_VISIBILITY_SLOT_AMMO",                   "Current or last equipped weapon ammo counter"},
+    {36,  0,  0x4u, "Combat & Wanted",     "reticle",             "Weapon Reticle",                "UI_VISIBILITY_SLOT_RETICLE",                "Weapon aiming reticle / crosshair"},
+    {123, 0,  0x4u, "Combat & Wanted",     "center_dot",          "Persistent Center Dot",         "UI_VISIBILITY_SLOT_PERSISTENT_CENTER_DOT",  "Permanent center-screen aim dot"},
+    {37,  0,  0x4u, "Combat & Wanted",     "wanted",              "Wanted Stars",                  "UI_VISIBILITY_SLOT_WANTED",                 "Police wanted stars readout"},
+    {96,  0,  0x4u, "Combat & Wanted",     "heat_info",           "Player Heat Info",              "UI_VISIBILITY_SLOT_PLAYER_HEAT_INFO",       "Law enforcement heat status indicators"},
+    {98,  0,  0x4u, "Combat & Wanted",     "threat_ring",         "Threat Ring",                   "UI_VISIBILITY_SLOT_THREAT_RING",            "Directional threat / alert ring"},
+
+    // Vehicle & Transport
+    {31,  68, 0x4u, "Vehicle & Transport", "vehicle_info",        "Vehicle Status & Name",         "UI_VISIBILITY_SLOT_FEED_TRANSPORTATION",    "Vehicle name, fuel, engine damage, and nitro boost readout"},
+    {84,  0,  0x4u, "Vehicle & Transport", "vehicle_fuel",        "Vehicle Fuel Gauge",            "UI_VISIBILITY_SLOT_PLAYER_VEHICLE_FUEL",    "Standalone vehicle fuel readout"},
+    {103, 0,  0x4u, "Vehicle & Transport", "parachute",           "Parachute Indicator",           "UI_VISIBILITY_SLOT_PARACHUTE_INDICATOR",    "Parachute HUD icon"},
+
+    // Feeds & Misc
+    {42,  0,  0x4u, "Feeds & Misc",        "objective",           "Mission Objective",             "UI_VISIBILITY_SLOT_OBJECTIVE",              "Active mission objective text"},
+    {61,  0,  0x4u, "Feeds & Misc",        "cellphone",           "Cellphone HUD",                 "UI_VISIBILITY_SLOT_CELLPHONE",              "In-world cellphone HUD slot"},
+    {100, 0,  0x4u, "Feeds & Misc",        "cctv_indicator",      "CCTV Indicator",                "UI_VISIBILITY_SLOT_CCTV_INDICATOR",         "Security camera / CCTV detection indicator"},
+    {114, 0,  0x4u, "Feeds & Misc",        "ai_assistant",        "AI Assistant HUD",              "UI_VISIBILITY_SLOT_AI_ASSISTANT",           "In-game AI assistant indicator"},
+    {115, 0,  0x4u, "Feeds & Misc",        "live_stream",         "Social Media Live Stream",      "UI_VISIBILITY_SLOT_SOCIAL_MEDIA_LIVE_STREAM","Social media live stream overlay slot"},
+    {117, 0,  0x4u, "Feeds & Misc",        "map_clock",           "Pause Map Clock",               "UI_VISIBILITY_SLOT_MAP_CLOCK",              "Clock readout on the Pause Map"},
 };
 
 std::string normalizeToken(const std::string& raw) {
@@ -88,19 +251,42 @@ const HudElementCatalogEntry* findHudElementById(int32_t id) {
     return nullptr;
 }
 
+const char* hudOfficialSlotName(int32_t id) {
+    if (id < 0 || id >= kHudCompCount) return nullptr;
+    return kOfficialSlotNames[id];
+}
+
+bool hudSlotInVisibilityTree(int32_t id) {
+    if (id < 0 || id >= kHudCompCount) return false;
+    // The 14 enum IDs verified absent from data.rpf/data/ui/loose/visibilityConditions.#mt in build 1.0.2.1.
+    switch (id) {
+        case 58: case 67: case 70: case 72: case 73: case 74: case 75:
+        case 90: case 91: case 94: case 95: case 102: case 104: case 105:
+            return false;
+        default:
+            return true;
+    }
+}
+
 const HudElementCatalogEntry* findHudElementByKey(const std::string& key) {
     const std::string norm = normalizeToken(key);
     if (norm.empty()) return nullptr;
     for (const auto& e : kCatalog) {
         if (norm == e.key) return &e;
     }
-    // Helpful aliases.
-    if (norm == "clock" || norm == "hud_clock" || norm == "time") return findHudElementById(116);
-    if (norm == "bottom_right_clock" || norm == "standalone_clock") return findHudElementById(76);
-    if (norm == "profile" || norm == "relationship" || norm == "criminal_profile") return findHudElementById(69);
+    // Backward-compatible v2.6.0 keys and helpful aliases.
+    if (norm == "clock" || norm == "hud_clock" || norm == "time" || norm == "radar_clock") return findHudElementById(116);
+    if (norm == "bottom_right_clock" || norm == "standalone_clock" || norm == "notification_bar") return findHudElementById(76);
+    if (norm == "character_profile" || norm == "profile" || norm == "relationship" || norm == "criminal_profile") return findHudElementById(69);
     if (norm == "radar") return findHudElementById(34);
     if (norm == "cash" || norm == "money") return findHudElementById(5);
-    if (norm == "vehicle" || norm == "car" || norm == "car_info") return findHudElementById(31);
+    if (norm == "banked_cash" || norm == "cash_banked") return findHudElementById(7);
+    if (norm == "record_currency" || norm == "cash_nightclub") return findHudElementById(19);
+    if (norm == "heart_currency" || norm == "cash_social_media") return findHudElementById(21);
+    if (norm == "vehicle" || norm == "car" || norm == "car_info" || norm == "feed_transportation") return findHudElementById(31);
+    if (norm == "lung" || norm == "breath" || norm == "lung_capacity" || norm == "player_oxygen") return findHudElementById(87);
+    if (norm == "player_armor" || norm == "body_armor") return findHudElementById(64);
+    if (norm == "aim_dot" || norm == "persistent_center_dot") return findHudElementById(123);
     return nullptr;
 }
 
@@ -120,9 +306,22 @@ bool parseHudElementSelector(const JsonValue& val, int32_t* outId) {
             *outId = e->id;
             return true;
         }
-        // Also accept numeric string like "116".
         const std::string norm = normalizeToken(raw);
         if (!norm.empty()) {
+            // Also accept any verified official UI_VISIBILITY_SLOT_* name (with or without prefix).
+            const std::string stripped = (norm.rfind("ui_visibility_slot_", 0) == 0)
+                                             ? norm.substr(19)
+                                             : norm;
+            for (int32_t id = 1; id < kHudCompCount; ++id) {
+                if (!kOfficialSlotNames[id]) continue;
+                const std::string slotNorm = normalizeToken(kOfficialSlotNames[id]);
+                if (norm == slotNorm ||
+                    (slotNorm.size() > 19 && stripped == slotNorm.substr(19))) {
+                    *outId = id;
+                    return true;
+                }
+            }
+            // Also accept numeric string like "116".
             char* end = nullptr;
             const long parsed = std::strtol(norm.c_str(), &end, 10);
             if (end && *end == '\0' && parsed >= 1 && parsed < kHudCompCount) {
@@ -138,23 +337,48 @@ std::string formatHudElementsCatalogText() {
     std::ostringstream out;
     out << "# leaveret's QoL - Permanent HUD Elements Reference (GTA VI build 1.0.2.1)\n"
         << "#\n"
-        << "# Add any key name (quoted) or numeric ID from this table to the \"elements\" list in:\n"
+        << "# Add any key name (quoted), official UI_VISIBILITY_SLOT_* name, or numeric ID (1..124)\n"
+        << "# to the \"elements\" list in:\n"
         << "#   LeaveretsQoL\\permanent_hud_elements\\config.json\n"
         << "#\n"
         << "# Example:\n"
-        << "#   \"elements\": [\"minimap_clock\", \"compass\", \"health\"]\n"
-        << "#   \"elements\": [116, 88, 62]\n"
+        << "#   \"elements\": [\"minimap_clock\", \"compass\", \"health\", \"armor\"]\n"
+        << "#   \"elements\": [116, 88, 62, \"UI_VISIBILITY_SLOT_PLAYER_OXYGEN\"]\n"
         << "#\n"
         << "# Changes hot-reload live ~1.5 seconds after saving config.json.\n"
-        << "# Advanced users can also try any raw component ID from 1 to 124.\n"
         << "#\n"
-        << "#  ID | Key Name          | Element                         | Notes\n"
-        << "# ----+-------------------+---------------------------------+-------------------------------------------------------------------\n";
+        << "# ======================================================================================\n"
+        << "# PART 1: Recommended / Common HUD Elements\n"
+        << "# ======================================================================================\n"
+        << "#  ID | Key Name            | Element                    | Notes\n"
+        << "# ----+---------------------+----------------------------+------------------------------------------------------------\n";
 
-    char line[320];
+    const char* lastCat = nullptr;
+    char line[512];
     for (const auto& e : kCatalog) {
-        std::snprintf(line, sizeof line, "  %3d | %-17s | %-31s | %s\n",
+        if (!lastCat || std::strcmp(lastCat, e.category) != 0) {
+            lastCat = e.category;
+            out << "\n# === " << e.category << " ===\n";
+        }
+        std::snprintf(line, sizeof line, "  %3d | %-19s | %-26s | %s\n",
                       e.id, e.key, e.displayName, e.notes);
+        out << line;
+    }
+
+    out << "\n# ======================================================================================\n"
+        << "# PART 2: Complete Verified GTA VI (1.0.2.1) UI_VISIBILITY_SLOT_* Table (IDs 1..124)\n"
+        << "# ======================================================================================\n"
+        << "# Extracted from g_UiVisibilitySlotEnumValues (RVA 0x062EBB70) & ui_content.rpf.\n"
+        << "# Any verified slot name below can be pasted directly into config.json (case-insensitive).\n"
+        << "#\n"
+        << "#  ID | Parent | Tree   | Official Game Slot\n"
+        << "# ----+--------+--------+--------------------------------------------------------------\n";
+
+    for (int32_t id = 1; id < kHudCompCount; ++id) {
+        const int32_t parent = hudContainerParentForId(id);
+        const char* tree = hudSlotInVisibilityTree(id) ? "active" : "unused";
+        const char* slot = kOfficialSlotNames[id] ? kOfficialSlotNames[id] : "(unnamed enum hash)";
+        std::snprintf(line, sizeof line, "  %3d |   %3d  | %-6s | %s\n", id, parent, tree, slot);
         out << line;
     }
     return out.str();
@@ -192,7 +416,7 @@ void computeHudOverrideTable(const std::vector<int32_t>& elementIds,
     bool hasClock = false;
     for (int32_t id : elementIds) {
         if (id <= 0 || id >= kHudCompCount) continue;
-        if (id == kHudCompIdMinimapClock || id == kHudCompIdCornerClock) hasClock = true;
+        if (id == kHudCompIdMinimapClock || id == kHudCompIdCornerClock || id == kHudCompIdMapClock) hasClock = true;
         if (!outTable) continue;
 
         uint8_t targetState = 0x4u;
@@ -257,7 +481,7 @@ std::string PermanentHudConfig::serialize() const {
         << "{\n"
         << "  // HUD elements to keep permanently visible during normal gameplay.\n"
         << "  // Accepts key names or numeric IDs from elements.txt (e.g. \"minimap_clock\", 116, \"compass\", \"health\").\n"
-        << "  // Default: [\"minimap_clock\"] (keeps only the minimap clock visible whenever the minimap is shown).\n"
+        << "  // Default: [\"minimap_clock\", \"map_clock\"] (minimap clock in gameplay + clock on the Pause Map).\n"
         << "  \"elements\": [";
     if (!elementIds.empty()) {
         out << "\n";
@@ -593,10 +817,11 @@ bool PermanentHudController::takeFirstSeenLog(std::string* out) {
     if (out) {
         const int32_t id = g_hudFirstSeenId.load(std::memory_order_relaxed);
         const HudElementCatalogEntry* e = findHudElementById(id);
-        char buf[192];
+        const char* label = e ? e->key : (hudOfficialSlotName(id) ? hudOfficialSlotName(id) : "custom");
+        char buf[224];
         std::snprintf(buf, sizeof buf,
                       "Permanent HUD Elements: active (first applied #%d %s: stock state=0x%X -> 0x%X)",
-                      id, e ? e->key : "custom",
+                      id, label,
                       g_hudFirstStockState.load(std::memory_order_relaxed),
                       g_hudFirstAppliedState.load(std::memory_order_relaxed));
         *out = buf;

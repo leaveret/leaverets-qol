@@ -35,7 +35,7 @@ struct MarkerEntry {
     std::string label = "Custom Marker";
     Vec3 pos{};
     std::string style = "player_marker";
-    int iconId = 1;            // numeric ID from icons.txt (-1 = use iconRaw)
+    int iconId = 97;           // numeric ID from icons.txt (-1 = use iconRaw; default 97 = Marker: Diamond)
     std::string iconRaw;       // optional custom 0xXXXXXXXX / blip_* when iconId == -1
     ColorValue color{};        // preset ID 0..11 (1=Gold .. 11=Black) or custom #RRGGBB
     int liveBlipId = 0;         // runtime only, not persisted

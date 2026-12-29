@@ -11,8 +11,8 @@ namespace {
 
 // Verified GTA VI (build 1.0.2.1) map blip icons:
 //   - ID 0: Style's own default icon (no SET_BLIP_SPRITE override)
-//   - IDs 1..56: Named icons verified in Kerosene / VISE 1.0.2.1 runtime dumps
-//   - IDs 57..94: Additional live 1.0.2.1 runtime map icons observed in VISE game_ui_icons.luau
+//   - IDs 1..94: Original catalog IDs preserved for marker/config compatibility
+//   - IDs 95..262: Curated 64x64 icons verified in BOTH blip_data.#mt (map_sprite_table) and blips.#td
 const IconCatalogEntry kIconCatalog[] = {
     // Style default
     {0, "Default", "Destination / Waypoint (Default)", "(style default)", 0x00000000u},
@@ -27,7 +27,7 @@ const IconCatalogEntry kIconCatalog[] = {
     {7, "General & Pins", "Lock", "blip_lock", 0x13184D2Bu},
     {8, "General & Pins", "Cash", "blip_cash", 0x84B5D2CCu},
     {9, "General & Pins", "Unknown Mission (?)", "blip_mission_unknown", 0x84BA40CCu},
-    {10, "General & Pins", "Stranger", "blip_stranger_woken_up", 0xE103B763u},
+    {10, "General & Pins", "Stranger / Speech", "blip_speech_bubble", 0xD8168EA8u},
 
     // Home & Safehouse
     {11, "Home & Safehouse", "House / Safehouse", "blip_house", 0x9386A142u},
@@ -122,6 +122,176 @@ const IconCatalogEntry kIconCatalog[] = {
     {92, "Shops & Services", "Strip Club: Delights", "blip_location_strip_club_delights", 0xE23EAEDCu},
     {93, "General & Pins", "Underwater Collectible", "blip_ambient_collectible_underwater", 0xF0FEEE5Cu},
     {94, "General & Pins", "AI Assistant", "blip_ambient_ai_assistant", 0xF375E1F2u},
+
+    // Extended Verified 1.0.2.1 Icons (verified in both blip_data.#mt map_sprite_table and blips.#td)
+    {95, "Markers & Shapes", "Marker: Star", "blip_marker_star", 0x67FA19ACu},
+    {96, "Markers & Shapes", "Marker: Heart", "blip_marker_heart", 0x26CF46FCu},
+    {97, "Markers & Shapes", "Marker: Diamond", "blip_marker_diamond", 0x581C9BC5u},
+    {98, "Markers & Shapes", "Marker: Circle", "blip_marker_circle", 0x607AB926u},
+    {99, "Markers & Shapes", "Marker: Square", "blip_marker_square", 0xE1D45AF8u},
+    {100, "Markers & Shapes", "Marker: Triangle", "blip_marker_triangle", 0xDF8BF404u},
+    {101, "General & Pins", "Attention (!)", "blip_attention", 0xD1D3320Fu},
+    {102, "General & Pins", "Warning Triangle", "blip_warning_triangle", 0x8B2C8EAFu},
+    {103, "General & Pins", "Clock", "blip_clock", 0xFCB21626u},
+    {104, "General & Pins", "Trophy", "blip_trophy", 0xAD2B7E4Eu},
+    {105, "General & Pins", "Favorite", "blip_favorite_item", 0xAA115643u},
+    {106, "General & Pins", "New Star", "blip_new_item_star", 0xF2E28263u},
+    {107, "General & Pins", "Discoverables", "blip_discoverables", 0x21E94165u},
+    {108, "General & Pins", "Map", "blip_map", 0x21EB8BDFu},
+    {109, "General & Pins", "Vantage Point", "blip_vantage_point", 0x9620A21Du},
+    {110, "General & Pins", "Investigation", "blip_investigation", 0xD0346E16u},
+    {111, "General & Pins", "Law / Police Badge", "blip_law", 0x11229E72u},
+    {112, "General & Pins", "Door / Entrance", "blip_door", 0xC9BCB24Au},
+    {113, "General & Pins", "Parking", "blip_parking", 0x13648A46u},
+    {114, "General & Pins", "Cell Tower", "blip_cell_tower", 0x416F352Cu},
+    {115, "General & Pins", "Checkmark / Complete", "blip_complete", 0x38329EA4u},
+    {116, "General & Pins", "Briefcase", "blip_briefcase", 0xEDAF5433u},
+    {117, "General & Pins", "Task Tracker", "blip_task_tracker", 0x7AAA54DAu},
+    {118, "General & Pins", "Tracker", "blip_tracker", 0xC053BFE9u},
+    {119, "General & Pins", "Waypoint Pin", "blip_waypoint", 0x9D9CBBA2u},
+    {120, "Home & Safehouse", "Penthouse", "blip_penthouse", 0x99518E33u},
+    {121, "Home & Safehouse", "Cabana", "blip_cabana", 0xED59C0E8u},
+    {122, "Home & Safehouse", "Garage (Owned)", "blip_garage_purchased", 0x9FB6C800u},
+    {123, "Home & Safehouse", "Storage", "blip_location_storage", 0x5AA4336Bu},
+    {124, "Home & Safehouse", "Big House Storage", "blip_location_big_house_storage", 0xD6D67A87u},
+    {125, "Home & Safehouse", "Weapon Locker", "blip_location_weapon_locker", 0xAAD66496u},
+    {126, "Home & Safehouse", "Planning Room", "blip_room_planning", 0x393423FEu},
+    {127, "Home & Safehouse", "Hotel", "blip_location_hotel", 0xC9A8F541u},
+    {128, "Home & Safehouse", "Resort", "blip_location_resort", 0x29DE0E63u},
+    {129, "Home & Safehouse", "Trailer", "blip_location_donnie_trailer", 0x2ACF9578u},
+    {130, "Shops & Services", "Mall", "blip_store_mall", 0xFA67A812u},
+    {131, "Shops & Services", "Car Showroom", "blip_store_car_showroom", 0x6B62258Au},
+    {132, "Shops & Services", "Car Wash", "blip_store_car_wash", 0xC3FC38E7u},
+    {133, "Shops & Services", "Custom Autos", "blip_store_custom_autos", 0x1ED31C24u},
+    {134, "Shops & Services", "Paint Shop", "blip_store_paint", 0x850DC90Eu},
+    {135, "Shops & Services", "Scrapyard", "blip_store_scrapyard", 0x5C5E6D89u},
+    {136, "Shops & Services", "Formal Clothes", "blip_store_clothes_formal", 0x8FA3C7FFu},
+    {137, "Shops & Services", "Deli", "blip_store_deli", 0xAA6D38FDu},
+    {138, "Shops & Services", "Flea Market", "blip_store_flea", 0x74EA0FCDu},
+    {139, "Shops & Services", "Flower Shop", "blip_store_flower", 0xA171E888u},
+    {140, "Shops & Services", "Loan Shop", "blip_store_loans", 0x7AA85312u},
+    {141, "Shops & Services", "Snack Store", "blip_store_snack", 0xFA9EEDC0u},
+    {142, "Shops & Services", "Souvenir Shop", "blip_store_souvenir", 0x12AEEFFDu},
+    {143, "Shops & Services", "Pawn & Gun Shop", "blip_store_pawn_gun", 0x8EF77BCEu},
+    {144, "Shops & Services", "High-Value Jewelry", "blip_store_jewelry_high_value", 0xB3BC59B5u},
+    {145, "Shops & Services", "Burger Shot", "blip_store_food_burgershot", 0x90C51895u},
+    {146, "Shops & Services", "Pollo Diablo", "blip_store_food_pollodiablo", 0x635F4717u},
+    {147, "Shops & Services", "Taco Bomb", "blip_store_food_tacobomb", 0xD1B292E6u},
+    {148, "Shops & Services", "Bike Mod Shop", "blip_store_mod_bike", 0xBE46E1F6u},
+    {149, "Shops & Services", "Boat Mod Shop", "blip_store_mod_boat", 0xB3C891A9u},
+    {150, "Shops & Services", "Car Mod: High-End", "blip_store_mod_car_highend", 0x19352B37u},
+    {151, "Shops & Services", "Car Mod: Lowrider", "blip_store_mod_car_lowrider", 0xC5CA9293u},
+    {152, "Shops & Services", "Car Mod: Muscle", "blip_store_mod_car_muscle", 0x7AC08618u},
+    {153, "Shops & Services", "Car Mod: Street", "blip_store_mod_car_street", 0xBE6BE285u},
+    {154, "Shops & Services", "Car Mod: Donk", "blip_store_mod_car_donk", 0x38BDCA70u},
+    {155, "Shops & Services", "Car Mod: Hotrod", "blip_store_mod_car_hotrod", 0xEC0FFCD0u},
+    {156, "Locations & Landmarks", "Police Station", "blip_location_police_station", 0xECDA47B5u},
+    {157, "Locations & Landmarks", "Prison", "blip_location_prison", 0x85A5193Du},
+    {158, "Locations & Landmarks", "Helipad", "blip_location_helipad", 0x6521E3D0u},
+    {159, "Locations & Landmarks", "Hangar", "blip_location_hanger", 0x84D621E7u},
+    {160, "Locations & Landmarks", "Dock / Marina", "blip_location_dock", 0x7D52716Du},
+    {161, "Locations & Landmarks", "Monument", "blip_location_monument", 0x13FA58B2u},
+    {162, "Locations & Landmarks", "Enterprise", "blip_location_enterprise", 0x0DAA10C8u},
+    {163, "Locations & Landmarks", "High-Value Bank", "blip_location_bank_high_value", 0x567B1C9Fu},
+    {164, "Locations & Landmarks", "Strip Club", "blip_location_strip_club", 0x4E19BC13u},
+    {165, "Locations & Landmarks", "Malibu Club", "blip_location_malibu_club_01", 0x6224F356u},
+    {166, "Locations & Landmarks", "Nightclub: The Vault", "blip_location_nightclub_thevault", 0x3E16338Au},
+    {167, "Locations & Landmarks", "Nightclub: VYB", "blip_location_nightclub_vyb", 0xDC99E300u},
+    {168, "Locations & Landmarks", "Nightclub: DII", "blip_location_nightclub_dii", 0xF9BE4C27u},
+    {169, "Locations & Landmarks", "Nightclub: Jack of Hearts", "blip_location_nightclub_jackhearts", 0xE8780CB6u},
+    {170, "Locations & Landmarks", "Gym: Ajax", "blip_location_gym_ajax", 0x469F4711u},
+    {171, "Locations & Landmarks", "Drugs Location", "blip_location_drugs", 0x746143C9u},
+    {172, "Locations & Landmarks", "Synthetic Lab", "blip_location_synthetic_lab", 0x4AF57DF0u},
+    {173, "Locations & Landmarks", "Lock-Up", "blip_location_lock_up", 0x55CACA67u},
+    {174, "Locations & Landmarks", "Kenton's Boat", "blip_location_kentons_boat", 0xCCF77573u},
+    {175, "Vehicles & Transport", "Helicopter", "blip_heli", 0xF41EFBB0u},
+    {176, "Vehicles & Transport", "Bicycle", "blip_bicycle", 0x64B67C65u},
+    {177, "Vehicles & Transport", "Sports Car", "blip_car_sports", 0xA23926B0u},
+    {178, "Vehicles & Transport", "Premium Taxi", "blip_taxi_premium", 0x14B16077u},
+    {179, "Vehicles & Transport", "Boat Hire", "blip_boat_hire", 0x1F69E143u},
+    {180, "Vehicles & Transport", "Vehicle Fuel", "blip_vehicle_fuel", 0x87EF4F69u},
+    {181, "Vehicles & Transport", "Vehicle Repair", "blip_vehicle_repair", 0xC01281E5u},
+    {182, "Vehicles & Transport", "Vehicle Key", "blip_vehicle_key", 0x4E30FBC1u},
+    {183, "Vehicles & Transport", "Vehicle Cargo", "blip_vehicle_cargo", 0xC7B47821u},
+    {184, "Vehicles & Transport", "Stolen Vehicle", "blip_vehicle_stolen", 0x3EC30278u},
+    {185, "Vehicles & Transport", "Vehicle Boost", "blip_vehicle_boost", 0x83A1C829u},
+    {186, "Vehicles & Transport", "Vehicle Battery", "blip_vehicle_battery", 0x010BDA73u},
+    {187, "Vehicles & Transport", "Impounded Vehicle", "blip_impounded", 0xAB2D68FBu},
+    {188, "Activities, Gangs & Combat", "Base Jump", "blip_activity_base_jump", 0xF67E56C2u},
+    {189, "Activities, Gangs & Combat", "Basketball", "blip_activity_basketball", 0xF9E55B2Cu},
+    {190, "Activities, Gangs & Combat", "American Football", "blip_activity_american_football", 0x473DC3DEu},
+    {191, "Activities, Gangs & Combat", "Gym", "blip_activity_gym", 0x7AE756E4u},
+    {192, "Activities, Gangs & Combat", "Hunting", "blip_activity_hunting", 0x37DF1535u},
+    {193, "Activities, Gangs & Combat", "Kayak", "blip_activity_kayak", 0x79207256u},
+    {194, "Activities, Gangs & Combat", "Mountain Bike", "blip_activity_mountain_bike", 0xCB74A242u},
+    {195, "Activities, Gangs & Combat", "Pool / Billiards", "blip_activity_pool", 0xFE35452Au},
+    {196, "Activities, Gangs & Combat", "Racing", "blip_activity_racing", 0xF2324A95u},
+    {197, "Activities, Gangs & Combat", "Bike Racing", "blip_activity_racing_bike", 0xBC05CAEBu},
+    {198, "Activities, Gangs & Combat", "Street Racing", "blip_activity_racing_street", 0xB74E5B88u},
+    {199, "Activities, Gangs & Combat", "Demolition Derby", "blip_activity_racing_demolition", 0xA5BA7755u},
+    {200, "Activities, Gangs & Combat", "Shooting Range", "blip_activity_shooting_range", 0x051E9235u},
+    {201, "Activities, Gangs & Combat", "Airboat Tour", "blip_activity_airboat_tour", 0x757E9B30u},
+    {202, "Activities, Gangs & Combat", "Boat Tour", "blip_activity_boat_tour", 0x17401BC8u},
+    {203, "Activities, Gangs & Combat", "Swimming Pool", "blip_activity_swimming_pool", 0xE0D4FE46u},
+    {204, "Activities, Gangs & Combat", "Knife Flight", "blip_activity_knife_flight", 0x70327748u},
+    {205, "Activities, Gangs & Combat", "Under the Bridge", "blip_activity_bridge_flight", 0xBBF8D14Du},
+    {206, "Activities, Gangs & Combat", "Medal", "blip_activity_medal", 0x91E8BD35u},
+    {207, "Gangs, Heists & Crime", "Gang: San4San", "blip_gang_san4san", 0x2E52CD0Fu},
+    {208, "Gangs, Heists & Crime", "Gang: Guardia Brothers", "blip_gang_guardiabrothers", 0xF31B2A2Au},
+    {209, "Gangs, Heists & Crime", "Gang: Final Chapter", "blip_gang_final_chapter", 0x41E65AA9u},
+    {210, "Gangs, Heists & Crime", "Gang: PTTY", "blip_gang_ptty", 0x8FD33D86u},
+    {211, "Gangs, Heists & Crime", "Heist Prep", "blip_heist_prep", 0x467A5FBEu},
+    {212, "Gangs, Heists & Crime", "Heist Scoping", "blip_heist_scoping", 0x9374CDCAu},
+    {213, "Gangs, Heists & Crime", "Safe", "blip_robbery_safe", 0xC06E07FEu},
+    {214, "Gangs, Heists & Crime", "Burglary", "blip_robbery_burglary", 0x1E03CCF0u},
+    {215, "Gangs, Heists & Crime", "Robbery: ATM", "blip_robbery_atm", 0xAA308ADCu},
+    {216, "Gangs, Heists & Crime", "Cash Register", "blip_robbery_cash_till", 0x4F8C903Fu},
+    {217, "Gangs, Heists & Crime", "CCTV Camera", "blip_robbery_cctv", 0x9B7DABD0u},
+    {218, "Gangs, Heists & Crime", "Alarm", "blip_robbery_alarm", 0xC3075041u},
+    {219, "Gangs, Heists & Crime", "Security Panel", "blip_robbery_security_panel", 0x283598EBu},
+    {220, "Gangs, Heists & Crime", "Robbery Exit", "blip_robbery_exit", 0x3208FB7Au},
+    {221, "Gangs, Heists & Crime", "Robbery Tip", "blip_tip_robbery", 0xB007109Cu},
+    {222, "Gangs, Heists & Crime", "Stolen Goods", "blip_goods_stolen", 0xD8796010u},
+    {223, "Gangs, Heists & Crime", "Drugs Pack", "blip_drugs_pack", 0xE33231C4u},
+    {224, "Gangs, Heists & Crime", "Cash Bag", "blip_bag_cash", 0x4C465845u},
+    {225, "Gangs, Heists & Crime", "Drug Bag", "blip_bag_drug", 0x8F37DFC4u},
+    {226, "Gangs, Heists & Crime", "Jewelry Bag", "blip_bag_jewelry", 0x4DC7563Cu},
+    {227, "Gangs, Heists & Crime", "Cash Stack", "blip_cash_bag", 0x290B09DEu},
+    {228, "Gangs, Heists & Crime", "Cash Stash", "blip_cash_stash", 0xAFEECDDAu},
+    {229, "Collectibles & Characters", "Message in a Bottle", "blip_collectible_bottle_message", 0x3A7ED353u},
+    {230, "Collectibles & Characters", "Collectible Card", "blip_collectible_card", 0x9ADA7CC9u},
+    {231, "Collectibles & Characters", "Magazine", "blip_collectible_magazine", 0x057447B2u},
+    {232, "Collectibles & Characters", "Watch", "blip_collectible_watch", 0x366822CAu},
+    {233, "Collectibles & Characters", "Photo Op", "blip_collectible_photo_op", 0xF3B6A9E6u},
+    {234, "Collectibles & Characters", "Playlist", "blip_collectible_playlist", 0xC4C0CAFEu},
+    {235, "Collectibles & Characters", "Kenton's Treasure", "blip_collectible_kentons_treasure", 0xA9748B72u},
+    {236, "Collectibles & Characters", "Antique Statue", "blip_statue_antique", 0x6ABCD0C2u},
+    {237, "Collectibles & Characters", "Jason", "blip_picker_jason", 0x929328BBu},
+    {238, "Collectibles & Characters", "Lucia", "blip_picker_lucia", 0x333DF4FFu},
+    {239, "Collectibles & Characters", "Jason & Lucia", "blip_picker_multi", 0xDE0C42FEu},
+    {240, "Collectibles & Characters", "Health Icon", "blip_status_health", 0xAFA05722u},
+    {241, "Collectibles & Characters", "Stamina Icon", "blip_status_stamina", 0x0CBC1A33u},
+    {242, "Collectibles & Characters", "Focus Icon", "blip_status_focus", 0xE808C63Bu},
+    {243, "Emojis & Fun", "Emoji: Fire", "blip_emoji_fire", 0xF2B6EEC8u},
+    {244, "Emojis & Fun", "Emoji: Heart", "blip_emoji_heart", 0xC49FF1BEu},
+    {245, "Emojis & Fun", "Emoji: Star", "blip_emoji_star", 0xF325A796u},
+    {246, "Emojis & Fun", "Emoji: Diamond", "blip_emoji_diamond", 0x1FE55DC8u},
+    {247, "Emojis & Fun", "Emoji: Alien", "blip_emoji_alien", 0x07D34CCBu},
+    {248, "Emojis & Fun", "Emoji: Bomb", "blip_emoji_bomb", 0xB2F7259Bu},
+    {249, "Emojis & Fun", "Emoji: Clown", "blip_emoji_clown", 0x710F6893u},
+    {250, "Emojis & Fun", "Emoji: Devil", "blip_emoji_devil_red", 0x4DE7F2EDu},
+    {251, "Emojis & Fun", "Emoji: Money", "blip_emoji_money", 0x71B8DA1Cu},
+    {252, "Emojis & Fun", "Emoji: Beer", "blip_emoji_beer", 0xD5ABEFD4u},
+    {253, "Emojis & Fun", "Emoji: Burger", "blip_emoji_burger", 0xB81342DFu},
+    {254, "Emojis & Fun", "Emoji: Camera", "blip_emoji_camera", 0x0C2687CEu},
+    {255, "Emojis & Fun", "Emoji: Gun", "blip_emoji_gun", 0xF2B1A1FAu},
+    {256, "Emojis & Fun", "Emoji: Knife", "blip_emoji_knife", 0x48C08C98u},
+    {257, "Emojis & Fun", "Emoji: Police Officer", "blip_emoji_police_officer", 0x453F8172u},
+    {258, "Emojis & Fun", "Emoji: Poop", "blip_emoji_poop", 0xE79162AAu},
+    {259, "Emojis & Fun", "Emoji: Sunglasses", "blip_emoji_sunglasses", 0xD15EB651u},
+    {260, "Emojis & Fun", "Emoji: Thumbs Up", "blip_emoji_thumbs_up", 0x157912EFu},
+    {261, "Emojis & Fun", "Emoji: 100", "blip_emoji_100", 0x34F81374u},
+    {262, "Emojis & Fun", "Emoji: Party", "blip_emoji_party", 0x2A44FC3Bu},
 };
 
 constexpr int kIconCount = int(sizeof(kIconCatalog) / sizeof(kIconCatalog[0]));
@@ -279,10 +449,11 @@ std::string formatIconCatalogText() {
     ss << "#   - Default icon for new markers: set \"blip_icon\" in config.json to an ID below (e.g. 1).\n";
     ss << "#   - Per-marker icon: edit \"icon\" on any marker in markers.json (hot-reloads live in ~1.5 s).\n";
     ss << "#   - ID 0 uses the blip style's own default icon.\n";
-    ss << "#   - Advanced: you may also pass a raw \"0xXXXXXXXX\" sprite hash or \"blip_*\" name.\n";
+    ss << "#   - Advanced: you may also pass any raw \"0xXXXXXXXX\" sprite hash or \"blip_*\" name\n";
+    ss << "#     (GTA VI 1.0.2.1 contains 1,161 named sprites in blips.#td / blip_data.#mt).\n";
     ss << "#\n";
-    ss << "# ID | Name                      | Game Sprite                 | Hash\n";
-    ss << "# ---+---------------------------+-----------------------------+-----------\n";
+    ss << "#  ID | Name                      | Game Sprite                         | Hash\n";
+    ss << "# ----+---------------------------+-------------------------------------+-----------\n";
 
     const char* lastCat = nullptr;
     for (int i = 0; i < kIconCount; ++i) {
@@ -291,9 +462,9 @@ std::string formatIconCatalogText() {
             lastCat = e.category;
             ss << "\n# === " << e.category << " ===\n";
         }
-        char line[160];
+        char line[192];
         const char* gname = (e.gameName && e.gameName[0]) ? e.gameName : "(unnamed live 1.0.2.1)";
-        std::snprintf(line, sizeof line, "  %2d | %-25s | %-27s | 0x%08X\n",
+        std::snprintf(line, sizeof line, "  %3d | %-25s | %-35s | 0x%08X\n",
                       e.id, e.displayName, gname, e.hash);
         ss << line;
     }
