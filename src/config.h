@@ -5,6 +5,7 @@
 #include "keys.h"
 #include "map_zoom.h"
 #include "permanent_hud.h"
+#include "reduce_ui_blur.h"
 #include "responsive_minimap.h"
 
 #include <string>
@@ -25,6 +26,7 @@ struct FeatureToggles {
     bool backgroundEco = true;
     bool responsiveMinimap = true;
     bool permanentHudElements = true;
+    bool reduceUiBlur = true;
 };
 
 // Main mod configuration: <plugins>/LeaveretsQoL/LeaveretsQoL.json
@@ -74,8 +76,10 @@ struct MapMarkersConfig {
     JsonValue toJson() const;
     bool fromJson(const JsonValue& root, std::string* warn = nullptr, bool* outMissingKeys = nullptr);
     std::string serialize() const;
-    bool deserialize(const std::string& text, std::string* err = nullptr, bool* outMissingKeys = nullptr);
-    bool loadFromFile(const std::string& path, std::string* err = nullptr, bool* outMissingKeys = nullptr);
+    bool deserialize(const std::string& text, std::string* err = nullptr,
+                     bool* outMissingKeys = nullptr, bool* outUpgradedDefaults = nullptr);
+    bool loadFromFile(const std::string& path, std::string* err = nullptr,
+                      bool* outMissingKeys = nullptr, bool* outUpgradedDefaults = nullptr);
     bool saveToFile(const std::string& path) const;
 };
 
@@ -114,6 +118,8 @@ struct ModPaths {
     std::string permanentHudDir;             // <baseDir>LeaveretsQoL/permanent_hud_elements/
     std::string permanentHudConfigPath;      // <baseDir>LeaveretsQoL/permanent_hud_elements/config.json
     std::string permanentHudCatalogPath;     // <baseDir>LeaveretsQoL/permanent_hud_elements/elements.txt
+    std::string reduceUiBlurDir;             // <baseDir>LeaveretsQoL/reduce_ui_blur/
+    std::string reduceUiBlurConfigPath;      // <baseDir>LeaveretsQoL/reduce_ui_blur/config.json
 
     static ModPaths fromBaseDir(const std::string& baseDir, char sep = '\\');
     std::string resolveMarkersDataPath(const std::string& dataFile, char sep = '\\') const;

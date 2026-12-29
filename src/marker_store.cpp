@@ -129,18 +129,18 @@ bool MarkerManager::deserializeMarkers(const std::string& text, std::string* err
             m.style = elem.getString("style", "player_marker");
             if (const JsonValue* iconVal = elem.find("icon")) {
                 if (iconVal->isNumber()) {
-                    if (!parseIconSelector(int(iconVal->asInt(1)), &m.iconId, &m.iconRaw)) {
-                        m.iconId = 1;
+                    if (!parseIconSelector(int(iconVal->asInt(97)), &m.iconId, &m.iconRaw)) {
+                        m.iconId = 97;
                         m.iconRaw.clear();
                     }
                 } else if (iconVal->isString()) {
                     if (!parseIconSelector(iconVal->asString(), &m.iconId, &m.iconRaw)) {
-                        m.iconId = 1;
+                        m.iconId = 97;
                         m.iconRaw.clear();
                     }
                 }
             } else {
-                m.iconId = 1;
+                m.iconId = 97;
                 m.iconRaw.clear();
             }
             if (const JsonValue* colVal = elem.find("color")) {

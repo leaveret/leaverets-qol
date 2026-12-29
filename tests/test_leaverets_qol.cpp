@@ -9,6 +9,7 @@
 #include "map_zoom.h"
 #include "marker_store.h"
 #include "permanent_hud.h"
+#include "reduce_ui_blur.h"
 #include "responsive_minimap.h"
 #include "text_input.h"
 #include "toast.h"
@@ -1022,6 +1023,151 @@ void testToastQueueStackingAndTimer() {
     std::printf("[PASS] testToastQueueStackingAndTimer\n");
 }
 
+void testReduceUiBlurConfigAndTargeting() {
+    const ModPaths paths = ModPaths::fromBaseDir("C:\\Game\\plugins", '\\');
+    assert(paths.reduceUiBlurConfigPath == "C:\\Game\\plugins\\LeaveretsQoL\\reduce_ui_blur\\config.json");
+
+    // MainConfig defaults + toggle round-trip
+    MainConfig mc{};
+    assert(mc.features.reduceUiBlur == true);
+    mc.features.reduceUiBlur = false;
+    MainConfig mc2{};
+    assert(mc2.deserialize(mc.serialize()));
+    assert(mc2.features.reduceUiBlur == false);
+
+    // Older MainConfig missing reduce_ui_blur triggers backfill and defaults to true
+    bool missing = false;
+    MainConfig oldMc{};
+    assert(oldMc.deserialize(R"({"general":{"notifications":true,"hot_reload_config":true,"check_for_updates":true},"features":{"custom_markers":true,"unlimited_map_zoom":true,"default_2d_map":true,"above_normal_priority":true,"background_eco":true,"responsive_minimap":true,"permanent_hud_elements":true}})", nullptr, &missing));
+    assert(missing == true);
+    assert(oldMc.features.reduceUiBlur == true);
+
+    // ReduceUiBlurConfig defaults, commented serialization, clamping, and bare-JSON upgrade
+    ReduceUiBlurConfig def{};
+    assert(std::fabs(def.blurStrength - 0.35f) < 1e-4f);
+    assert(std::fabs(def.uiBackdropBlurStrength - 1.0f) < 1e-4f);
+    const std::string ser = def.serialize();
+    assert(ser.find("//") != std::string::npos);
+    assert(ser.find("\"blur_strength\"") != std::string::npos);
+    assert(ser.find("\"ui_backdrop_blur_strength\"") != std::string::npos);
+
+    ReduceUiBlurConfig rt{};
+    bool rtMissing = true;
+    assert(rt.deserialize(ser, nullptr, &rtMissing));
+    assert(!rtMissing);
+    assert(std::fabs(rt.blurStrength - 0.35f) < 1e-4f);
+    assert(std::fabs(rt.uiBackdropBlurStrength - 1.0f) < 1e-4f);
+
+    ReduceUiBlurConfig clamped{};
+    bool clampedMissing = false;
+    assert(clamped.deserialize(R"({"blur_strength": -0.5, "ui_backdrop_blur_strength": 3.0})", nullptr, &clampedMissing));
+    assert(clampedMissing == true);  // bare JSON without comments triggers commented rewrite
+    assert(clamped.blurStrength == 0.0f);
+    assert(clamped.uiBackdropBlurStrength == 1.0f);
+
+    assert(sanitizeUiBlurStrength(std::numeric_limits<float>::quiet_NaN(), 0.35f) == 0.35f);
+    assert(sanitizeUiBlurStrength(0.25f, 0.35f) == 0.25f);
+
+    // Target AnimPostFX effect filter: wheels & character switch matched, Pause Menu & gameplay FX excluded
+    assert(isTargetUiBlurEffect(0x9BE663D3u));  // Weapon Wheel & Radio Wheel
+    assert(isTargetUiBlurEffect(0x9BF22E99u));  // Character Switch
+    assert(isTargetUiBlurEffect(0xE10C9173u));  // Map Expand / HUD Reveal
+    assert(isTargetUiBlurEffect(0x7C3F462Fu));
+    assert(isTargetUiBlurEffect(0x455872E2u));
+    assert(isTargetUiBlurEffect(0x8D3C2342u));
+    assert(!isTargetUiBlurEffect(kPauseMenuEffectHash));  // HUD_PauseMenu stays stock
+    assert(!isTargetUiBlurEffect(0x078DD526u));           // Player_HealthHit stays stock
+    assert(!isTargetUiBlurEffect(0xB2DF0F32u));           // Vehicle_NitrousBoost stays stock
+    assert(!isTargetUiBlurEffect(0x00000000u));
+
+    // Signature matcher sanity check
+    assert(matchesAnimPostFxBlurSignatures(kAnimPostFxCallSiteSignature.data(), kAnimPostFxCallSiteSignature.size(),
+                                           kAnimPostFxProcessBlurSignature.data(), kAnimPostFxProcessBlurSignature.size()));
+    auto badFunc = kAnimPostFxProcessBlurSignature;
+    badFunc[0] ^= 0xFF;
+    assert(!matchesAnimPostFxBlurSignatures(kAnimPostFxCallSiteSignature.data(), kAnimPostFxCallSiteSignature.size(),
+                                            badFunc.data(), badFunc.size()));
+    std::printf("[PASS] testReduceUiBlurConfigAndTargeting\n");
+}
+
+void testLegacyCustomMarkersDefaultUpgrade() {
+    // 1) Pre-v2.7.0 commented config with untouched old defaults (blip_icon: 1, default_color: 1)
+    //    upgrades once to 97 (Marker: Diamond) and 11 (Black), flagging rewrite.
+    const std::string legacyOldDefaults = R"(// leaveret's QoL - Custom Markers Configuration (live hot-reloads on save)
+{
+  "keys": {
+    "pin_or_remove": "K",
+    "cycle_color": "Shift+K",
+    "rename_marker": "Ctrl+K",
+    "undo_last": "",
+    "clear_all": ""
+  },
+  "behavior": {
+    "pin_player_when_no_waypoint": true,
+    "clear_waypoint_after_pin": true,
+    "remove_radius_meters": 5,
+    "max_markers": 0
+  },
+  "appearance": {
+    "pause_map_filter_row": true,
+    "filter_row_label": "Custom Markers",
+    "default_style": "player_marker",
+    // Default icon ID (0..94, see icons.txt) or custom blip_* name / 0xXXXXXXXX hash.
+    "blip_icon": 1,
+    "marker_label": "Custom Marker",
+    "minimap_range_meters": -1,
+    "native_range": "",
+    // Preset color ID (0..11, see colors.txt) or custom "#RRGGBB" hex.
+    "default_color": 1
+  },
+  "storage": {
+    "data_file": "markers.json"
+  }
+}
+)";
+    MapMarkersConfig upgraded{};
+    bool missing = false;
+    bool didUpgrade = false;
+    assert(upgraded.deserialize(legacyOldDefaults, nullptr, &missing, &didUpgrade));
+    assert(didUpgrade);
+    assert(missing);
+    assert(upgraded.blipIconId == 97);
+    assert(upgraded.blipIconRaw.empty());
+    assert(!upgraded.defaultColor.isCustomRgb && upgraded.defaultColor.presetId == 11);
+
+    // 2) Pre-v2.7.0 config with user-customized icon/color preserves user choices while refreshing comments.
+    std::string legacyCustom = legacyOldDefaults;
+    legacyCustom.replace(legacyCustom.find("\"blip_icon\": 1"), 14, "\"blip_icon\": 19");
+    legacyCustom.replace(legacyCustom.find("\"default_color\": 1"), 18, "\"default_color\": 3");
+    MapMarkersConfig keptCustom{};
+    bool customMissing = false;
+    bool customUpgraded = true;
+    assert(keptCustom.deserialize(legacyCustom, nullptr, &customMissing, &customUpgraded));
+    assert(!customUpgraded);
+    assert(customMissing);  // refreshes stale (0..94, comment
+    assert(keptCustom.blipIconId == 19);
+    assert(!keptCustom.defaultColor.isCustomRgb && keptCustom.defaultColor.presetId == 3);
+
+    // 3) Post-v2.7.0 config (already rewritten with "default 97" / "default 11" comments) where user
+    //    intentionally picks blip_icon: 1 and default_color: 1 is NEVER overwritten.
+    MapMarkersConfig explicitOne{};
+    explicitOne.blipIconId = 1;
+    explicitOne.defaultColor.presetId = 1;
+    const std::string modernExplicit = explicitOne.serialize();
+    assert(modernExplicit.find("default 97") != std::string::npos);
+    assert(modernExplicit.find("default 11") != std::string::npos);
+    MapMarkersConfig modernLoaded{};
+    bool modernMissing = true;
+    bool modernUpgraded = true;
+    assert(modernLoaded.deserialize(modernExplicit, nullptr, &modernMissing, &modernUpgraded));
+    assert(!modernUpgraded);
+    assert(!modernMissing);
+    assert(modernLoaded.blipIconId == 1);
+    assert(!modernLoaded.defaultColor.isCustomRgb && modernLoaded.defaultColor.presetId == 1);
+
+    std::printf("[PASS] testLegacyCustomMarkersDefaultUpgrade\n");
+}
+
 }  // namespace
 
 int main() {
@@ -1037,6 +1183,8 @@ int main() {
     testResponsiveMinimapConfigAndMath();
     testPermanentHudElementsConfigAndCatalog();
     testToastQueueStackingAndTimer();
+    testReduceUiBlurConfigAndTargeting();
+    testLegacyCustomMarkersDefaultUpgrade();
     std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
     return 0;
 }

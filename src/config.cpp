@@ -62,6 +62,7 @@ JsonValue MainConfig::toJson() const {
     feat.set("background_eco", JsonValue::makeBool(features.backgroundEco));
     feat.set("responsive_minimap", JsonValue::makeBool(features.responsiveMinimap));
     feat.set("permanent_hud_elements", JsonValue::makeBool(features.permanentHudElements));
+    feat.set("reduce_ui_blur", JsonValue::makeBool(features.reduceUiBlur));
     root.set("features", std::move(feat));
     return root;
 }
@@ -99,6 +100,7 @@ bool MainConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMis
         checkKey(feat, "background_eco");
         checkKey(feat, "responsive_minimap");
         checkKey(feat, "permanent_hud_elements");
+        checkKey(feat, "reduce_ui_blur");
         features.customMarkers = feat->getBool("custom_markers", features.customMarkers);
         features.unlimitedMapZoom = feat->getBool("unlimited_map_zoom", features.unlimitedMapZoom);
         features.default2DMap = feat->getBool("default_2d_map", features.default2DMap);
@@ -106,6 +108,7 @@ bool MainConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMis
         features.backgroundEco = feat->getBool("background_eco", features.backgroundEco);
         features.responsiveMinimap = feat->getBool("responsive_minimap", features.responsiveMinimap);
         features.permanentHudElements = feat->getBool("permanent_hud_elements", features.permanentHudElements);
+        features.reduceUiBlur = feat->getBool("reduce_ui_blur", features.reduceUiBlur);
     } else {
         missing = true;
     }
@@ -142,7 +145,9 @@ std::string MainConfig::serialize() const {
         << "    // Speed up minimap rotation to match camera turns (configurable 0.0 stock to 1.0 instant).\n"
         << "    \"responsive_minimap\": " << b(features.responsiveMinimap) << ",\n"
         << "    // Keep chosen native HUD elements permanently visible (default: minimap_clock, map_clock; see permanent_hud_elements\\elements.txt).\n"
-        << "    \"permanent_hud_elements\": " << b(features.permanentHudElements) << "\n"
+        << "    \"permanent_hud_elements\": " << b(features.permanentHudElements) << ",\n"
+        << "    // Tone down heavy scene blur during Weapon Wheel, Radio Wheel, Character Switch, and HUD wheels (Pause Menu untouched).\n"
+        << "    \"reduce_ui_blur\": " << b(features.reduceUiBlur) << "\n"
         << "  }\n"
         << "}\n";
     return out.str();
@@ -361,20 +366,42 @@ std::string MapMarkersConfig::serialize() const {
     return out.str();
 }
 
-bool MapMarkersConfig::deserialize(const std::string& text, std::string* err, bool* outMissingKeys) {
+bool MapMarkersConfig::deserialize(const std::string& text, std::string* err,
+                                   bool* outMissingKeys, bool* outUpgradedDefaults) {
+    if (outUpgradedDefaults) *outUpgradedDefaults = false;
     JsonValue root;
     if (!JsonValue::parse(text, &root, err)) return false;
     bool missing = false;
     if (!fromJson(root, err, &missing)) return false;
+
     const bool hasComments = (text.find("//") != std::string::npos || text.find("/*") != std::string::npos);
-    if (outMissingKeys) *outMissingKeys = missing || !hasComments;
+    // Pre-v2.7.0 configs never contained the updated default comments ("default 97" / "default 11").
+    // Upgrade untouched old defaults (blip_icon: 1 -> 97, default_color: 1 -> 11) once while preserving
+    // any user-customized values and never overriding intentional post-v2.7.0 edits back to 1.
+    const bool isPre270Config = (text.find("default 97") == std::string::npos &&
+                                 text.find("default 11") == std::string::npos);
+    bool upgradedDefaults = false;
+    if (isPre270Config) {
+        if (blipIconId == 1 && blipIconRaw.empty()) {
+            blipIconId = 97;
+            upgradedDefaults = true;
+        }
+        if (!defaultColor.isCustomRgb && defaultColor.rawModHash == 0 && defaultColor.presetId == 1) {
+            defaultColor = ColorValue{};  // 11 = Black
+            upgradedDefaults = true;
+        }
+    }
+    const bool staleIconComment = (text.find("(0..94,") != std::string::npos);
+    if (outUpgradedDefaults) *outUpgradedDefaults = upgradedDefaults;
+    if (outMissingKeys) *outMissingKeys = missing || !hasComments || upgradedDefaults || staleIconComment;
     return true;
 }
 
-bool MapMarkersConfig::loadFromFile(const std::string& path, std::string* err, bool* outMissingKeys) {
+bool MapMarkersConfig::loadFromFile(const std::string& path, std::string* err,
+                                    bool* outMissingKeys, bool* outUpgradedDefaults) {
     std::string text;
     if (!readFileText(path, &text, err)) return false;
-    return deserialize(text, err, outMissingKeys);
+    return deserialize(text, err, outMissingKeys, outUpgradedDefaults);
 }
 
 bool MapMarkersConfig::saveToFile(const std::string& path) const {
@@ -472,6 +499,8 @@ ModPaths ModPaths::fromBaseDir(const std::string& baseDir, char sep) {
     p.permanentHudDir = p.rootDir + "permanent_hud_elements" + sep;
     p.permanentHudConfigPath = p.permanentHudDir + "config.json";
     p.permanentHudCatalogPath = p.permanentHudDir + "elements.txt";
+    p.reduceUiBlurDir = p.rootDir + "reduce_ui_blur" + sep;
+    p.reduceUiBlurConfigPath = p.reduceUiBlurDir + "config.json";
     return p;
 }
 

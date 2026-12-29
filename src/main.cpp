@@ -11,6 +11,7 @@
 //   LeaveretsQoL\responsive_minimap\config.json      (Responsive Minimap Rotation settings)
 //   LeaveretsQoL\permanent_hud_elements\config.json  (Permanent HUD Elements selection)
 //   LeaveretsQoL\permanent_hud_elements\elements.txt (supported HUD element IDs & keys)
+//   LeaveretsQoL\reduce_ui_blur\config.json          (Reduce UI Blur strength settings)
 #define NOMINMAX
 #include <windows.h>
 
@@ -25,6 +26,7 @@
 #include "map_zoom.h"
 #include "marker_store.h"
 #include "permanent_hud.h"
+#include "reduce_ui_blur.h"
 #include "responsive_minimap.h"
 #include "text_input.h"
 #include "toast.h"
@@ -181,12 +183,14 @@ lqol::MapZoomConfig g_mapZoomCfg;
 lqol::BackgroundEcoConfig g_bgEcoCfg;
 lqol::ResponsiveMinimapConfig g_respMinimapCfg;
 lqol::PermanentHudConfig g_permHudCfg;
+lqol::ReduceUiBlurConfig g_uiBlurCfg;
 lqol::ModPaths g_paths;
 std::string g_markersDataPath;
 lqol::MarkerManager g_markers;
 lqol::MapZoomPatcher g_mapZoom;
 lqol::ResponsiveMinimapPatcher g_respMinimap;
 lqol::PermanentHudController g_permHud;
+lqol::ReduceUiBlurPatcher g_uiBlur;
 lqol::BackgroundEcoController g_bgEco;
 lqol::UpdateChecker g_updateChecker;
 lqol::TextInputOverlay g_textInput;
@@ -203,6 +207,7 @@ uint64_t g_lastMapZoomCfgWriteTime = 0;
 uint64_t g_lastBgEcoCfgWriteTime = 0;
 uint64_t g_lastRespMinimapCfgWriteTime = 0;
 uint64_t g_lastPermHudCfgWriteTime = 0;
+uint64_t g_lastUiBlurCfgWriteTime = 0;
 
 std::atomic<bool> g_bootRecorded{false};
 std::atomic<bool> g_bootCustomMarkers{false};
@@ -210,6 +215,7 @@ std::atomic<bool> g_bootUnlimitedMapZoom{false};
 std::atomic<bool> g_bootDefault2DMap{false};
 std::atomic<bool> g_bootResponsiveMinimap{false};
 std::atomic<bool> g_bootPermanentHudElements{false};
+std::atomic<bool> g_bootReduceUiBlur{false};
 
 std::atomic<bool> g_wantPinOrRemove{false};
 std::atomic<bool> g_wantCycleColor{false};
@@ -260,6 +266,7 @@ void syncWorldPause(bool editorWantsPause, bool ecoWantsPause) {
 
 void onPluginUnloadScriptThread() {
     syncWorldPause(false, false);
+    g_uiBlur.uninstall();
     g_permHud.uninstall();
     g_bgEco.shutdown(true);
     g_textInput.shutdown();
@@ -935,9 +942,11 @@ void loadOrCreateMainConfig(bool isReload) {
         lqol::MapZoomLimits zlim{};
         lqol::ResponsiveMinimapConfig rmSnap{};
         lqol::PermanentHudConfig phSnap{};
+        lqol::ReduceUiBlurConfig ubSnap{};
         bool zEn = false;
         bool rmEn = false;
         bool phEn = false;
+        bool ubEn = false;
         {
             std::lock_guard<std::mutex> lock(g_cfgMutex);
             zEn = (!bootRec || g_bootUnlimitedMapZoom.load(std::memory_order_acquire)) &&
@@ -946,9 +955,12 @@ void loadOrCreateMainConfig(bool isReload) {
                    g_mainCfg.features.responsiveMinimap;
             phEn = (!bootRec || g_bootPermanentHudElements.load(std::memory_order_acquire)) &&
                    g_mainCfg.features.permanentHudElements;
+            ubEn = (!bootRec || g_bootReduceUiBlur.load(std::memory_order_acquire)) &&
+                   g_mainCfg.features.reduceUiBlur;
             zlim = g_mapZoomCfg.toLimits();
             rmSnap = g_respMinimapCfg;
             phSnap = g_permHudCfg;
+            ubSnap = g_uiBlurCfg;
             ecoSnap = g_bgEcoCfg;
         }
         g_bgEco.configure(next.features.backgroundEco, ecoSnap);
@@ -956,6 +968,7 @@ void loadOrCreateMainConfig(bool isReload) {
         g_mapZoom.applySettings(zEn, zlim);
         g_respMinimap.applySettings(rmEn, rmSnap);
         g_permHud.applySettings(phEn, phSnap);
+        g_uiBlur.applySettings(ubEn, ubSnap);
 
         std::string needRestart;
         auto addNeed = [&](const char* name) {
@@ -977,6 +990,9 @@ void loadOrCreateMainConfig(bool isReload) {
             }
             if (!g_bootPermanentHudElements.load(std::memory_order_acquire) && next.features.permanentHudElements) {
                 addNeed("permanent_hud_elements");
+            }
+            if (!g_bootReduceUiBlur.load(std::memory_order_acquire) && next.features.reduceUiBlur) {
+                addNeed("reduce_ui_blur");
             }
         }
         if (!needRestart.empty()) {
@@ -1150,16 +1166,60 @@ void loadOrCreatePermanentHudConfig(bool isReload) {
     }
 }
 
+void loadOrCreateReduceUiBlurConfig(bool isReload) {
+    ensureDirExists(g_paths.rootDir);
+    ensureDirExists(g_paths.reduceUiBlurDir);
+    lqol::ReduceUiBlurConfig next{};
+    std::string err;
+    bool missingKeys = false;
+    if (next.loadFromFile(g_paths.reduceUiBlurConfigPath, &err, &missingKeys)) {
+        if (!err.empty()) logMsg("reduce_ui_blur config warning: " + err);
+        if (missingKeys && next.saveToFile(g_paths.reduceUiBlurConfigPath)) {
+            logMsg("Added new default option(s) to " + g_paths.reduceUiBlurConfigPath);
+        }
+    } else {
+        if (isReload) {
+            logMsg("reduce_ui_blur config reload failed (" + err + "), keeping previous");
+            toast("leaveret's QoL: reduce_ui_blur\\config.json parse error");
+            return;
+        }
+        if (next.saveToFile(g_paths.reduceUiBlurConfigPath)) {
+            logMsg("Created default reduce UI blur config at " + g_paths.reduceUiBlurConfigPath);
+        } else {
+            logMsg("Could not write default reduce UI blur config at " + g_paths.reduceUiBlurConfigPath);
+        }
+    }
+    g_lastUiBlurCfgWriteTime = fileWriteTime(g_paths.reduceUiBlurConfigPath);
+    const bool bootRec = g_bootRecorded.load(std::memory_order_acquire);
+    bool ubEn = false;
+    {
+        std::lock_guard<std::mutex> lock(g_cfgMutex);
+        g_uiBlurCfg = next;
+        ubEn = (!bootRec || g_bootReduceUiBlur.load(std::memory_order_acquire)) &&
+               g_mainCfg.features.reduceUiBlur;
+    }
+    g_uiBlur.applySettings(ubEn, next);
+    if (isReload) {
+        logMsg("Reloaded LeaveretsQoL\\reduce_ui_blur\\config.json");
+        toast("leaveret's QoL: Reduce UI Blur config reloaded");
+    }
+}
+
 void loadOrCreateMarkersConfig(bool isReload) {
     ensureDirExists(g_paths.rootDir);
     ensureDirExists(g_paths.markersDir);
     lqol::MapMarkersConfig next{};
     std::string err;
     bool missingKeys = false;
-    if (next.loadFromFile(g_paths.markersConfigPath, &err, &missingKeys)) {
+    bool upgradedDefaults = false;
+    if (next.loadFromFile(g_paths.markersConfigPath, &err, &missingKeys, &upgradedDefaults)) {
         if (!err.empty()) logMsg("custom_markers config warning: " + err);
         if (missingKeys && next.saveToFile(g_paths.markersConfigPath)) {
-            logMsg("Added new default option(s) to " + g_paths.markersConfigPath);
+            if (upgradedDefaults) {
+                logMsg("Upgraded legacy custom_markers defaults in " + g_paths.markersConfigPath);
+            } else {
+                logMsg("Added new default option(s) to " + g_paths.markersConfigPath);
+            }
         }
     } else {
         if (isReload) {
@@ -1196,6 +1256,12 @@ void loadOrCreateMarkersConfig(bool isReload) {
         g_markers.setActiveColorFromConfig(next.defaultColor);
         std::string merr;
         if (g_markers.loadMarkers(g_markersDataPath, &merr)) {
+            if (upgradedDefaults && !next.defaultColor.isCustomRgb && next.defaultColor.presetId == 11 &&
+                !g_markers.activeColor().isCustomRgb && g_markers.activeColor().rawModHash == 0 &&
+                g_markers.activeColor().presetId == 1) {
+                g_markers.setActiveColorFromConfig(next.defaultColor);
+                g_markers.saveMarkers(g_markersDataPath);
+            }
             char buf[128];
             std::snprintf(buf, sizeof buf, "Loaded %zu saved markers from %s", g_markers.count(), g_markersDataPath.c_str());
             logMsg(buf);
@@ -1296,6 +1362,7 @@ void scriptMain() {
     bool bootDefault2D = false;
     bool bootResponsiveMinimap = false;
     bool bootPermanentHudElements = false;
+    bool bootReduceUiBlur = false;
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         bootCustomMarkers = g_mainCfg.features.customMarkers;
@@ -1303,18 +1370,21 @@ void scriptMain() {
         bootDefault2D = g_mainCfg.features.default2DMap;
         bootResponsiveMinimap = g_mainCfg.features.responsiveMinimap;
         bootPermanentHudElements = g_mainCfg.features.permanentHudElements;
+        bootReduceUiBlur = g_mainCfg.features.reduceUiBlur;
     }
     g_bootCustomMarkers.store(bootCustomMarkers, std::memory_order_release);
     g_bootUnlimitedMapZoom.store(bootUnlimitedZoom, std::memory_order_release);
     g_bootDefault2DMap.store(bootDefault2D, std::memory_order_release);
     g_bootResponsiveMinimap.store(bootResponsiveMinimap, std::memory_order_release);
     g_bootPermanentHudElements.store(bootPermanentHudElements, std::memory_order_release);
+    g_bootReduceUiBlur.store(bootReduceUiBlur, std::memory_order_release);
     g_bootRecorded.store(true, std::memory_order_release);
 
     loadOrCreateMarkersConfig(false);
     loadOrCreateMapZoomConfig(false);
     loadOrCreateResponsiveMinimapConfig(false);
     loadOrCreatePermanentHudConfig(false);
+    loadOrCreateReduceUiBlurConfig(false);
     g_bgEco.setCallbacks(&logMsg, &onBackgroundEcoStateChanged);
     loadOrCreateBgEcoConfig(false);
     g_toasts.init();
@@ -1390,6 +1460,17 @@ void scriptMain() {
         logMsg("Permanent HUD Elements: disabled at startup (zero hooks/patches installed)");
     }
 
+    if (bootReduceUiBlur) {
+        std::string ubStatus;
+        if (g_uiBlur.install(gameBase, &ubStatus)) {
+            logMsg("Reduce UI Blur: " + ubStatus);
+        } else {
+            logMsg("Reduce UI Blur inactive: " + ubStatus);
+        }
+    } else {
+        logMsg("Reduce UI Blur: disabled at startup (zero hooks/patches installed)");
+    }
+
     uint64_t nextSyncMs = 0;
     uint64_t nextVisCheckMs = 0;
     uint64_t nextConfigCheckMs = GetTickCount64() + 1500;
@@ -1402,6 +1483,7 @@ void scriptMain() {
     for (;;) {
         if (g_shuttingDown.load(std::memory_order_acquire)) {
             syncWorldPause(false, false);
+            g_uiBlur.uninstall();
             g_permHud.uninstall();
             g_updateChecker.shutdown();
             g_toasts.clear();
@@ -1442,6 +1524,10 @@ void scriptMain() {
         std::string phSeenMsg;
         if (g_permHud.takeFirstSeenLog(&phSeenMsg)) {
             logMsg(phSeenMsg);
+        }
+        std::string ubSeenMsg;
+        if (g_uiBlur.takeBlurSeenLog(&ubSeenMsg)) {
+            logMsg(ubSeenMsg);
         }
 
         lqol::MainConfig mainSnap;
@@ -1638,6 +1724,10 @@ void scriptMain() {
             if (pwt != 0 && pwt != g_lastPermHudCfgWriteTime) {
                 loadOrCreatePermanentHudConfig(true);
             }
+            const uint64_t uwt = fileWriteTime(g_paths.reduceUiBlurConfigPath);
+            if (uwt != 0 && uwt != g_lastUiBlurCfgWriteTime) {
+                loadOrCreateReduceUiBlurConfig(true);
+            }
             const uint64_t dwt = fileWriteTime(g_markersDataPath);
             if (dwt != 0 && dwt != g_lastMarkersDataWriteTime) {
                 g_lastMarkersDataWriteTime = dwt;
@@ -1679,6 +1769,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
         keyboardHandlerRegister(onKeyboard);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_shuttingDown.store(true, std::memory_order_release);
+        g_uiBlur.uninstall();
         g_permHud.uninstall();
         g_updateChecker.shutdown();
         g_bgEco.shutdown(false);
