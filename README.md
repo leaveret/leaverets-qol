@@ -1,4 +1,24 @@
-# leaveret's QoL
+<div align="center">
+
+<img src="assets/banner.svg" alt="leaveret's QoL" width="100%" />
+
+<p>
+  <a href="https://github.com/leaveret/leaverets-qol/releases/latest"><img src="https://img.shields.io/github/v/release/leaveret/leaverets-qol?style=flat-square&color=00C9B7&label=release" alt="Latest Release" /></a>
+  <a href="https://github.com/leaveret/leaverets-qol/releases"><img src="https://img.shields.io/github/downloads/leaveret/leaverets-qol/total?style=flat-square&color=FF5E8E&label=downloads" alt="Total Downloads" /></a>
+  <a href="https://github.com/leaveret/leaverets-qol/stargazers"><img src="https://img.shields.io/github/stars/leaveret/leaverets-qol?style=flat-square&color=F59E0B&label=stars" alt="GitHub Stars" /></a>
+  <img src="https://img.shields.io/badge/GTA%20VI-1.0.2.1%20%7C%20VISE%20%2F%20ViceHook-1F2937?style=flat-square" alt="GTA VI 1.0.2.1" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/leaveret/leaverets-qol?style=flat-square&color=374151" alt="MIT License" /></a>
+</p>
+
+<p>
+  <a href="https://buymeacoffee.com/leaveret"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=000000" alt="Buy Me a Coffee" /></a>
+  <a href="#support"><img src="https://img.shields.io/badge/Crypto-BTC%20%7C%20ETH%20%7C%20SOL%20%7C%20XMR-0D1117?style=flat-square&logo=bitcoin&logoColor=F7931A" alt="Donate with Crypto" /></a>
+  <a href="https://github.com/leaveret/leaverets-qol/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Zip-2563EB?style=flat-square&logo=github&logoColor=FFFFFF" alt="Download Latest Release" /></a>
+</p>
+
+<sub>Enjoying the mod? Leaving a ⭐ on <a href="https://github.com/leaveret/leaverets-qol">GitHub</a> really helps others discover it!</sub>
+
+</div>
 
 A standalone quality-of-life plugin (`LeaveretsQoL.asi`) for GTA VI (build `1.0.2.1`) running on **VISE** or **ViceHook**. No Kerosene dependency required.
 
@@ -50,6 +70,24 @@ Reverse-engineering notes, verified GTA VI `1.0.2.1` RVAs/offsets, `blips.ztd` t
 - [Reduce UI Blur Internals](docs/technical/reduce-ui-blur-internals.md)
 
 See [TODO.md](TODO.md) for upcoming QoL features.
+
+## Support
+
+`leaveret's QoL` is completely free and open source. If it makes your game better, starring the repository is already huge support. If you would like to tip:
+
+- **Card / Apple Pay / Google Pay:** [Buy Me a Coffee](https://buymeacoffee.com/leaveret)
+- **Crypto:** Scan a QR code or copy an address below:
+
+| BTC | EVM (`ETH` / `USDT` / `USDC`) | SOL | XMR (Monero) |
+| :---: | :---: | :---: | :---: |
+| <img src="assets/qr/btc.svg" width="110" alt="BTC QR" /> | <img src="assets/qr/evm.svg" width="110" alt="EVM QR" /> | <img src="assets/qr/sol.svg" width="110" alt="SOL QR" /> | <img src="assets/qr/xmr.svg" width="110" alt="XMR QR" /> |
+
+| Network | Address |
+| :--- | :--- |
+| **BTC** (Bitcoin) | `bc1q0mutfzg3xvd025r5nalp64kuj7ha3sees968xx` |
+| **EVM** (ETH / USDT / USDC on Ethereum, Base, Arbitrum, Polygon) | `0x989D18C8b77500d39F2A4324E87d4b59249fE843` |
+| **SOL** (Solana / USDC-SPL) | `7PATwbuGfygEcAW6j5AG2k5S8gYA3bkts9mEq33HF6c4` |
+| **XMR** (Monero) | `89jErX7EaGDUx4SV9CCUeVVT4se4pLWjW7WAtZpWuXfR5A1WtXy8Afu4tLAX1d97e4GiMvXx6QJ1eT21JxeKsrDZTSq9S3o` |
 
 ## License & Credits
 
