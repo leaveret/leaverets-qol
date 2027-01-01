@@ -21,6 +21,7 @@
 #include "background_eco.h"
 #include "colors.h"
 #include "config.h"
+#include "hud_reveal_toggle.h"
 #include "icons.h"
 #include "keys.h"
 #include "map_zoom.h"
@@ -191,6 +192,7 @@ lqol::MapZoomPatcher g_mapZoom;
 lqol::ResponsiveMinimapPatcher g_respMinimap;
 lqol::PermanentHudController g_permHud;
 lqol::ReduceUiBlurPatcher g_uiBlur;
+lqol::HudRevealToggleController g_hudRevealToggle;
 lqol::BackgroundEcoController g_bgEco;
 lqol::UpdateChecker g_updateChecker;
 lqol::TextInputOverlay g_textInput;
@@ -216,6 +218,7 @@ std::atomic<bool> g_bootDefault2DMap{false};
 std::atomic<bool> g_bootResponsiveMinimap{false};
 std::atomic<bool> g_bootPermanentHudElements{false};
 std::atomic<bool> g_bootReduceUiBlur{false};
+std::atomic<bool> g_bootHudRevealToggle{false};
 
 std::atomic<bool> g_wantPinOrRemove{false};
 std::atomic<bool> g_wantCycleColor{false};
@@ -266,6 +269,7 @@ void syncWorldPause(bool editorWantsPause, bool ecoWantsPause) {
 
 void onPluginUnloadScriptThread() {
     syncWorldPause(false, false);
+    g_hudRevealToggle.uninstall();
     g_uiBlur.uninstall();
     g_permHud.uninstall();
     g_bgEco.shutdown(true);
@@ -947,6 +951,7 @@ void loadOrCreateMainConfig(bool isReload) {
         bool rmEn = false;
         bool phEn = false;
         bool ubEn = false;
+        bool hrtEn = false;
         {
             std::lock_guard<std::mutex> lock(g_cfgMutex);
             zEn = (!bootRec || g_bootUnlimitedMapZoom.load(std::memory_order_acquire)) &&
@@ -957,6 +962,8 @@ void loadOrCreateMainConfig(bool isReload) {
                    g_mainCfg.features.permanentHudElements;
             ubEn = (!bootRec || g_bootReduceUiBlur.load(std::memory_order_acquire)) &&
                    g_mainCfg.features.reduceUiBlur;
+            hrtEn = (!bootRec || g_bootHudRevealToggle.load(std::memory_order_acquire)) &&
+                    g_mainCfg.features.hudRevealToggle;
             zlim = g_mapZoomCfg.toLimits();
             rmSnap = g_respMinimapCfg;
             phSnap = g_permHudCfg;
@@ -969,6 +976,7 @@ void loadOrCreateMainConfig(bool isReload) {
         g_respMinimap.applySettings(rmEn, rmSnap);
         g_permHud.applySettings(phEn, phSnap);
         g_uiBlur.applySettings(ubEn, ubSnap);
+        g_hudRevealToggle.sync(hrtEn);
 
         std::string needRestart;
         auto addNeed = [&](const char* name) {
@@ -993,6 +1001,9 @@ void loadOrCreateMainConfig(bool isReload) {
             }
             if (!g_bootReduceUiBlur.load(std::memory_order_acquire) && next.features.reduceUiBlur) {
                 addNeed("reduce_ui_blur");
+            }
+            if (!g_bootHudRevealToggle.load(std::memory_order_acquire) && next.features.hudRevealToggle) {
+                addNeed("hud_reveal_toggle");
             }
         }
         if (!needRestart.empty()) {
@@ -1363,6 +1374,7 @@ void scriptMain() {
     bool bootResponsiveMinimap = false;
     bool bootPermanentHudElements = false;
     bool bootReduceUiBlur = false;
+    bool bootHudRevealToggle = false;
     {
         std::lock_guard<std::mutex> lock(g_cfgMutex);
         bootCustomMarkers = g_mainCfg.features.customMarkers;
@@ -1371,6 +1383,7 @@ void scriptMain() {
         bootResponsiveMinimap = g_mainCfg.features.responsiveMinimap;
         bootPermanentHudElements = g_mainCfg.features.permanentHudElements;
         bootReduceUiBlur = g_mainCfg.features.reduceUiBlur;
+        bootHudRevealToggle = g_mainCfg.features.hudRevealToggle;
     }
     g_bootCustomMarkers.store(bootCustomMarkers, std::memory_order_release);
     g_bootUnlimitedMapZoom.store(bootUnlimitedZoom, std::memory_order_release);
@@ -1378,6 +1391,7 @@ void scriptMain() {
     g_bootResponsiveMinimap.store(bootResponsiveMinimap, std::memory_order_release);
     g_bootPermanentHudElements.store(bootPermanentHudElements, std::memory_order_release);
     g_bootReduceUiBlur.store(bootReduceUiBlur, std::memory_order_release);
+    g_bootHudRevealToggle.store(bootHudRevealToggle, std::memory_order_release);
     g_bootRecorded.store(true, std::memory_order_release);
 
     loadOrCreateMarkersConfig(false);
@@ -1471,6 +1485,17 @@ void scriptMain() {
         logMsg("Reduce UI Blur: disabled at startup (zero hooks/patches installed)");
     }
 
+    if (bootHudRevealToggle) {
+        std::string hrtStatus;
+        if (g_hudRevealToggle.install(gameBase, &hrtStatus)) {
+            logMsg("HUD Reveal Toggle: " + hrtStatus);
+        } else {
+            logMsg("HUD Reveal Toggle inactive: " + hrtStatus);
+        }
+    } else {
+        logMsg("HUD Reveal Toggle: disabled at startup (zero hooks/patches installed)");
+    }
+
     uint64_t nextSyncMs = 0;
     uint64_t nextVisCheckMs = 0;
     uint64_t nextConfigCheckMs = GetTickCount64() + 1500;
@@ -1483,6 +1508,7 @@ void scriptMain() {
     for (;;) {
         if (g_shuttingDown.load(std::memory_order_acquire)) {
             syncWorldPause(false, false);
+            g_hudRevealToggle.uninstall();
             g_uiBlur.uninstall();
             g_permHud.uninstall();
             g_updateChecker.shutdown();
@@ -1529,6 +1555,10 @@ void scriptMain() {
         if (g_uiBlur.takeBlurSeenLog(&ubSeenMsg)) {
             logMsg(ubSeenMsg);
         }
+        std::string hrtArmedMsg;
+        if (g_hudRevealToggle.takeArmedLog(&hrtArmedMsg)) {
+            logMsg(hrtArmedMsg);
+        }
 
         lqol::MainConfig mainSnap;
         lqol::MapMarkersConfig markersSnap;
@@ -1541,6 +1571,7 @@ void scriptMain() {
         mainSnap.features.unlimitedMapZoom = bootUnlimitedZoom && mainSnap.features.unlimitedMapZoom;
         mainSnap.features.default2DMap = bootDefault2D && mainSnap.features.default2DMap;
         mainSnap.features.permanentHudElements = bootPermanentHudElements && mainSnap.features.permanentHudElements;
+        mainSnap.features.hudRevealToggle = bootHudRevealToggle && mainSnap.features.hudRevealToggle;
 
         if (!announcedLoad && backend.isWorldReady()) {
             announcedLoad = true;
@@ -1549,6 +1580,7 @@ void scriptMain() {
             g_mapZoom.syncDefault2DFlag();
             g_permHud.sync(mainSnap.features.permanentHudElements,
                            !g_textInput.isActive() && !g_mapZoom.isPauseMapRecentlyActive(400));
+            g_hudRevealToggle.sync(mainSnap.features.hudRevealToggle);
             const int restored = g_markers.syncBlips(backend, mainSnap.features.customMarkers, markersSnap);
             char logBuf[128];
             std::snprintf(logBuf, sizeof logBuf, "leaveret's QoL v%s loaded (%d markers active)",
@@ -1684,6 +1716,7 @@ void scriptMain() {
             if (announcedLoad) {
                 g_permHud.sync(mainSnap.features.permanentHudElements,
                                !g_textInput.isActive() && !g_mapZoom.isPauseMapRecentlyActive(400));
+                g_hudRevealToggle.sync(mainSnap.features.hudRevealToggle);
             }
         }
 
@@ -1769,6 +1802,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
         keyboardHandlerRegister(onKeyboard);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_shuttingDown.store(true, std::memory_order_release);
+        g_hudRevealToggle.uninstall();
         g_uiBlur.uninstall();
         g_permHud.uninstall();
         g_updateChecker.shutdown();

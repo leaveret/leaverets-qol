@@ -34,6 +34,7 @@ Every feature can be toggled independently in `LeaveretsQoL.json`. Anything disa
 - **[Responsive Minimap Rotation](docs/responsive-minimap.md)**: Tightens GTA VI's sluggish minimap rotation so it tracks your camera smoothly and snappily on foot and in vehicles (configurable from `0.0` stock to `1.0` instant lock, default `0.75`), while preserving North-Up and script-locked angles.
 - **[Permanent HUD Elements](docs/permanent-hud-elements.md)**: Keep any chosen native HUD elements permanently visible during gameplay (`minimap_clock` `116` and `map_clock` `117` by default, plus 38 curated keys such as `corner_clock`, `compass`, `health`, `stamina`, `focus`, `armor`, `oxygen`, `center_dot`, `reticle`, `wanted`, cash balances, weapon/ammo, `vehicle_info`, `vehicle_fuel`, `minimap`, `character_switch`, and more, alongside all 107 verified `UI_VISIBILITY_SLOT_*` names and raw IDs `1..124` in `elements.txt`), with zero custom overlay, live hot-reload, Dynamic Minimap respect, and automatic hiding in cutscenes and menus.
 - **[Reduce UI Blur](docs/reduce-ui-blur.md)**: Tone down GTA VI's extreme scene blur during the Weapon Wheel, Radio Wheel, Character Switch, and HUD wheels (`blur_strength` default `0.35`, plus optional `ui_backdrop_blur_strength` default `1.0` for panel frosted glass), while leaving the Pause Menu and gameplay effects untouched.
+- **[HUD Reveal Toggle](docs/hud-reveal-toggle.md)**: Turn HUD Reveal (`Z`) into a clean on/off toggle instead of auto-fading after a few seconds (with live clock ticking and native Hold `Z` expanded map preserved).
 
 ## Quick Install
 
@@ -68,6 +69,7 @@ Reverse-engineering notes, verified GTA VI `1.0.2.1` RVAs/offsets, `blips.ztd` t
 - [Responsive Minimap Rotation Internals](docs/technical/responsive-minimap-internals.md)
 - [Permanent HUD Elements Internals](docs/technical/permanent-hud-elements-internals.md)
 - [Reduce UI Blur Internals](docs/technical/reduce-ui-blur-internals.md)
+- [HUD Reveal Toggle Internals](docs/technical/hud-reveal-toggle-internals.md)
 
 See [TODO.md](TODO.md) for upcoming QoL features.
 

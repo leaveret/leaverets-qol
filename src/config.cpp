@@ -63,6 +63,7 @@ JsonValue MainConfig::toJson() const {
     feat.set("responsive_minimap", JsonValue::makeBool(features.responsiveMinimap));
     feat.set("permanent_hud_elements", JsonValue::makeBool(features.permanentHudElements));
     feat.set("reduce_ui_blur", JsonValue::makeBool(features.reduceUiBlur));
+    feat.set("hud_reveal_toggle", JsonValue::makeBool(features.hudRevealToggle));
     root.set("features", std::move(feat));
     return root;
 }
@@ -101,6 +102,7 @@ bool MainConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMis
         checkKey(feat, "responsive_minimap");
         checkKey(feat, "permanent_hud_elements");
         checkKey(feat, "reduce_ui_blur");
+        checkKey(feat, "hud_reveal_toggle");
         features.customMarkers = feat->getBool("custom_markers", features.customMarkers);
         features.unlimitedMapZoom = feat->getBool("unlimited_map_zoom", features.unlimitedMapZoom);
         features.default2DMap = feat->getBool("default_2d_map", features.default2DMap);
@@ -109,6 +111,7 @@ bool MainConfig::fromJson(const JsonValue& root, std::string* warn, bool* outMis
         features.responsiveMinimap = feat->getBool("responsive_minimap", features.responsiveMinimap);
         features.permanentHudElements = feat->getBool("permanent_hud_elements", features.permanentHudElements);
         features.reduceUiBlur = feat->getBool("reduce_ui_blur", features.reduceUiBlur);
+        features.hudRevealToggle = feat->getBool("hud_reveal_toggle", features.hudRevealToggle);
     } else {
         missing = true;
     }
@@ -147,7 +150,9 @@ std::string MainConfig::serialize() const {
         << "    // Keep chosen native HUD elements permanently visible (default: minimap_clock, map_clock; see permanent_hud_elements\\elements.txt).\n"
         << "    \"permanent_hud_elements\": " << b(features.permanentHudElements) << ",\n"
         << "    // Tone down heavy scene blur during Weapon Wheel, Radio Wheel, Character Switch, and HUD wheels (Pause Menu untouched).\n"
-        << "    \"reduce_ui_blur\": " << b(features.reduceUiBlur) << "\n"
+        << "    \"reduce_ui_blur\": " << b(features.reduceUiBlur) << ",\n"
+        << "    // Turn HUD Reveal (Z) into a clean on/off toggle instead of auto-fading after a few seconds (Hold Z still expands the map).\n"
+        << "    \"hud_reveal_toggle\": " << b(features.hudRevealToggle) << "\n"
         << "  }\n"
         << "}\n";
     return out.str();

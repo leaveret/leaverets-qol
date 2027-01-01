@@ -3,6 +3,7 @@
 #include "update_checker.h"
 #include "colors.h"
 #include "config.h"
+#include "hud_reveal_toggle.h"
 #include "icons.h"
 #include "json.h"
 #include "keys.h"
@@ -753,6 +754,7 @@ void testUpdateCheckerAndSemVer() {
     assert(oldMc.features.backgroundEco == true);
     assert(oldMc.features.responsiveMinimap == true);
     assert(oldMc.features.permanentHudElements == true);
+    assert(oldMc.features.hudRevealToggle == true);
 
     // Commented serializers for all 3 feature configs round-trip cleanly with missingKeys=false.
     MapMarkersConfig mmc;
@@ -1168,6 +1170,48 @@ void testLegacyCustomMarkersDefaultUpgrade() {
     std::printf("[PASS] testLegacyCustomMarkersDefaultUpgrade\n");
 }
 
+void testHudRevealToggleConfigAndSignatures() {
+    // 1) MainConfig default, serialize/deserialize round-trip, and backfill for older configs.
+    MainConfig mc;
+    assert(mc.features.hudRevealToggle == true);
+    mc.features.hudRevealToggle = false;
+    const std::string ser = mc.serialize();
+    assert(ser.find("\"hud_reveal_toggle\": false") != std::string::npos);
+    assert(ser.find("HUD Reveal (Z)") != std::string::npos);
+
+    MainConfig mc2;
+    bool miss = true;
+    assert(mc2.deserialize(ser, nullptr, &miss) && !miss);
+    assert(mc2.features.hudRevealToggle == false);
+
+    // 2) Byte signatures match verified 1.0.2.1 CHudRevealController::Update & SetState bytes.
+    assert(matchesHudRevealUpdateSignature(kHudRevealUpdateSignature.data(), kHudRevealUpdateSignature.size()));
+    assert(!matchesHudRevealUpdateSignature(kHudRevealUpdateSignature.data(), kHudRevealUpdateSignature.size() - 1));
+    uint8_t badUpdate[16] = {};
+    assert(!matchesHudRevealUpdateSignature(badUpdate, sizeof badUpdate));
+
+    assert(matchesHudRevealSetStateSignature(kHudRevealSetStateSignature.data(), kHudRevealSetStateSignature.size()));
+    assert(!matchesHudRevealSetStateSignature(kHudRevealSetStateSignature.data(), kHudRevealSetStateSignature.size() - 1));
+    uint8_t badSetState[24] = {};
+    assert(!matchesHudRevealSetStateSignature(badSetState, sizeof badSetState));
+
+    // 3) Duration plausibility and state helpers.
+    assert(isPlausibleStockHudRevealDuration(5000));
+    assert(isPlausibleStockHudRevealDuration(8000));
+    assert(!isPlausibleStockHudRevealDuration(0));
+    assert(!isPlausibleStockHudRevealDuration(-1));
+    assert(!isPlausibleStockHudRevealDuration(kHudRevealToggleDurationMs));
+
+    assert(!isHudRevealStateRevealed(0));
+    assert(isHudRevealStateRevealed(1));
+    assert(isHudRevealStateRevealed(2));
+    assert(!isHudRevealStateRevealed(3));
+    assert(!isHudRevealStateRevealed(4));
+    assert(!isHudRevealStateRevealed(5));
+
+    std::printf("[PASS] testHudRevealToggleConfigAndSignatures\n");
+}
+
 }  // namespace
 
 int main() {
@@ -1185,6 +1229,7 @@ int main() {
     testToastQueueStackingAndTimer();
     testReduceUiBlurConfigAndTargeting();
     testLegacyCustomMarkersDefaultUpgrade();
+    testHudRevealToggleConfigAndSignatures();
     std::printf("ALL LEAVERET'S QOL UNIT TESTS PASSED!\n");
     return 0;
 }

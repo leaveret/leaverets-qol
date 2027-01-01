@@ -27,6 +27,7 @@ struct FeatureToggles {
     bool responsiveMinimap = true;
     bool permanentHudElements = true;
     bool reduceUiBlur = true;
+    bool hudRevealToggle = true;
 };
 
 // Main mod configuration: <plugins>/LeaveretsQoL/LeaveretsQoL.json
