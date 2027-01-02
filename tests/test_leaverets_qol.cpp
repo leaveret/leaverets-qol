@@ -1195,7 +1195,54 @@ void testHudRevealToggleConfigAndSignatures() {
     uint8_t badSetState[24] = {};
     assert(!matchesHudRevealSetStateSignature(badSetState, sizeof badSetState));
 
-    // 3) Duration plausibility and state helpers.
+    assert(matchesHudRevealUpdateCallSignature(kHudRevealUpdateCallSignature.data(), kHudRevealUpdateCallSignature.size()));
+    assert(matchesHudRevealTapCheckCallSignature(kHudRevealTapCheckCallSignature.data(), kHudRevealTapCheckCallSignature.size()));
+    assert(matchesHudRevealSetStatePrologue(kHudRevealSetStatePrologue.data(), kHudRevealSetStatePrologue.size()));
+    assert(matchesHudRevealIsInVehiclePrologue(kHudRevealIsInVehiclePrologue.data(), kHudRevealIsInVehiclePrologue.size()));
+
+    uint8_t relCall5[5] = {};
+    assert(encodeRel32Call5(relCall5, 0x140386B54ull, 0x140387D20ull));
+    assert(std::memcmp(relCall5, kHudRevealUpdateOrigCall.data(), 5) == 0);
+    assert(encodeRel32Call5(relCall5, 0x140387E60ull, 0x140763780ull));
+    assert(std::memcmp(relCall5, kHudRevealTapCheckOrigCall.data(), 5) == 0);
+
+    // 3) Toggle persistence state machine (Focus / Pause Menu / Map / Hold-Z auto-restore).
+    HudRevealToggleLogic logic{};
+    // Tap Z ON (0 -> 1): remembers desiredRevealed=true, no extra restore call.
+    assert(logic.onPostUpdate(true, true, true, true, 0, 1, true) == HudRevealPostUpdateAction::None);
+    assert(logic.desiredRevealed == true);
+
+    // Focus / Pause Menu suppresses HUD (allowedBranchHit=false, ForceHide 1 -> 0): keeps desiredRevealed=true, no restore while suppressed.
+    assert(logic.onPostUpdate(true, true, false, false, 1, 0, true) == HudRevealPostUpdateAction::None);
+    assert(logic.desiredRevealed == true);
+    assert(logic.onPostUpdate(true, true, false, false, 0, 0, true) == HudRevealPostUpdateAction::None);
+    assert(logic.desiredRevealed == true);
+
+    // Focus / Pause Menu ends (allowedBranchHit=true, curState=0): silently restores!
+    assert(logic.onPostUpdate(true, true, true, false, 0, 0, true) == HudRevealPostUpdateAction::SilentRestore);
+    assert(logic.desiredRevealed == true);
+
+    // No player ped yet (loading): waits cleanly instead of calling IsPlayerInVehicle.
+    assert(logic.onPostUpdate(true, true, true, false, 0, 0, false) == HudRevealPostUpdateAction::None);
+
+    // Hold-Z expanded map (1 -> 4 -> 0): waits 1 frame after prevState==4, then restores on next frame.
+    assert(logic.onPostUpdate(true, true, true, false, 1, 4, true) == HudRevealPostUpdateAction::None);
+    assert(logic.onPostUpdate(true, true, true, false, 4, 0, true) == HudRevealPostUpdateAction::None);
+    assert(logic.onPostUpdate(true, true, true, false, 0, 0, true) == HudRevealPostUpdateAction::SilentRestore);
+
+    // Tap Z OFF (1 -> 0): clears desiredRevealed=false; stays hidden even after Focus/Map.
+    assert(logic.onPostUpdate(true, true, true, true, 1, 0, true) == HudRevealPostUpdateAction::None);
+    assert(logic.desiredRevealed == false);
+    assert(logic.onPostUpdate(true, true, false, false, 0, 0, true) == HudRevealPostUpdateAction::None);
+    assert(logic.onPostUpdate(true, true, true, false, 0, 0, true) == HudRevealPostUpdateAction::None);
+
+    // Re-enable ON in vehicle (0 -> 2), then hot-reload disable clears desiredRevealed.
+    assert(logic.onPostUpdate(true, true, true, true, 0, 2, true) == HudRevealPostUpdateAction::None);
+    assert(logic.desiredRevealed == true);
+    assert(logic.onPostUpdate(false, true, true, false, 2, 2, true) == HudRevealPostUpdateAction::None);
+    assert(logic.desiredRevealed == false);
+
+    // 4) Duration plausibility and state helpers.
     assert(isPlausibleStockHudRevealDuration(5000));
     assert(isPlausibleStockHudRevealDuration(8000));
     assert(!isPlausibleStockHudRevealDuration(0));
